@@ -1,0 +1,19 @@
+route:
+  receiver: podpond
+  group_by: [namespace, alertname, workload]
+  group_wait: 3s
+  group_interval: 15s
+  repeat_interval: 2m
+receivers:
+  - name: podpond
+    webhook_configs:
+      - url: https://alerts.podpond.127.0.0.1.sslip.io:28443/api/v1/webhooks/alertmanager
+        send_resolved: true
+        max_alerts: 256
+        http_config:
+          follow_redirects: false
+          authorization:
+            type: Bearer
+            credentials_file: /etc/podpond-webhook/token
+          tls_config:
+            ca_file: /etc/podpond-webhook/ca.crt

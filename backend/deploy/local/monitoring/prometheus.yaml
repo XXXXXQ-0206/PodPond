@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 3s
+  evaluation_interval: 5s
+rule_files: [rules.yaml]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [podpond-alertmanager.monitoring.svc:9093]
+scrape_configs:
+  - job_name: podpond-order-api
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [demo-app]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_name, __meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_name]
+        action: keep
+        regex: order-api;order-api;Running;http
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_container_name]
+        target_label: container
+  - job_name: podpond-kube-state-metrics
+    static_configs:
+      - targets: [podpond-kube-state-metrics.monitoring.svc:8080]

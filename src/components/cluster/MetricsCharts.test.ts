@@ -1,0 +1,29 @@
+// @vitest-environment jsdom
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import { initialSnapshot } from '../../services/mockData';
+import type { Thread } from '../../types/domain';
+import { MetricsCharts } from './MetricsCharts';
+
+it('renders CPU and memory plots for non-HTTP workloads while marking HTTP 5xx unavailable', () => {
+  const thread: Thread = {
+    ...initialSnapshot.threads[0],
+    target: 'redis-store',
+    metricsProfile: {
+      cpuSeries: [12, 18, 15],
+      memorySeries: [64, 72, 68],
+      errorSeries: [],
+      errorAvailable: false,
+      limitMi: 256,
+      labels: ['10:00', '10:01', '10:02'],
+    },
+  };
+  const html = renderToStaticMarkup(createElement(MetricsCharts, { thread }));
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  expect(doc.querySelectorAll('.metric-plots svg')).toHaveLength(2);
+  expect(doc.querySelector('.metric-plot-empty')).not.toBeNull();
+  expect(doc.body.textContent).toContain('CPU 使用率');
+  expect(doc.body.textContent).toContain('内存工作集');
+  expect(doc.body.textContent).toContain('非 HTTP 工作负载或暂无请求错误率采样');
+});

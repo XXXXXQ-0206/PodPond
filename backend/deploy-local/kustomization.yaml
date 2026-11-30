@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../deploy
+images:
+  - name: podpond-control-plane
+    newName: localhost/podpond-control-plane
+    newTag: local
+  - name: podpond-worker
+    newName: localhost/podpond-worker
+    newTag: local
+patches:
+  - target:
+      kind: Deployment
+      name: podpond-(api|action-executor|watchdog|norma-worker)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target:
+      kind: Deployment
+      name: podpond-api
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: podpond-api
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - name: PODPOND_UPSTREAM_CA_BUNDLE
+                    value: /etc/podpond-upstream/ca-bundle.pem
+                volumeMounts:
+                  - name: upstream-ca
+                    mountPath: /etc/podpond-upstream
+                    readOnly: true
+            volumes:
+              - name: upstream-ca
+                configMap:
+                  name: podpond-upstream-ca

@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-norma-worker
+  namespace: podpond-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: podpond-norma-worker
+  template:
+    metadata:
+      labels:
+        app: podpond-norma-worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: podpond-worker:0.1.0
+          ports:
+            - name: health
+              containerPort: 8081
+          env:
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/podpond/trusted-cas
+            - name: PODPOND_CONTROL_API_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: podpond-worker
+                  key: control-api-url
+            - name: PODPOND_MODEL_RELAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: podpond-worker
+                  key: model-relay-url
+            - name: PODPOND_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-worker
+                  key: PODPOND_WORKER_TOKEN
+            - name: PODPOND_MODEL_RELAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-worker
+                  key: PODPOND_MODEL_RELAY_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: health
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: trusted-cas
+              mountPath: /etc/podpond/trusted-cas
+              readOnly: true
+      volumes:
+        - name: trusted-cas
+          configMap:
+            name: podpond-worker-ca
+            optional: true

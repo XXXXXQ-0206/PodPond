@@ -1,0 +1,81 @@
+:root[data-native-titlebar="true"] .topbar {
+  -webkit-app-region: drag;
+  padding-right: calc(12px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 144px)));
+}
+
+:root[data-native-titlebar="true"] .topbar :is(button, a, input, select, textarea) {
+  -webkit-app-region: no-drag;
+}
+
+.drill-feedback {
+  padding: 8px 12px;
+  color: var(--text-secondary);
+}
+.pod-log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pod-log-toolbar {
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs, 12px);
+}
+.pod-log-toolbar label { display: inline-flex; align-items: center; gap: 4px; }
+.pod-log-dialog .pod-log-body {
+  max-height: 55vh;
+  min-height: 88px;
+  align-content: start;
+  background: var(--surface-window);
+  color: var(--text-secondary);
+  font-size: var(--font-code-size, 12px);
+}
+.pod-log-line { display: grid; grid-template-columns: 9ch 5ch 1fr; gap: 8px; overflow-wrap: anywhere; }
+.pod-log-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+}
+.pod-log-search input,
+.pod-log-toolbar select {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-xs, 12px);
+  outline: none;
+}
+.pod-log-toolbar select {
+  padding: 3px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+}
+.metric-plot-empty {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: 94px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.metric-plot-empty strong { color: var(--text-secondary); font-weight: 500; }
+.wt-cancel-queued {
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.wt-cancel-queued:hover { color: var(--danger); border-color: var(--danger); }

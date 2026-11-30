@@ -1,0 +1,189 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-oidc
+  namespace: podpond-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: podpond-oidc
+  template:
+    metadata:
+      labels:
+        app: podpond-oidc
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.2
+          args: ["start", "--import-realm"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9000
+          env:
+            - name: KC_HOSTNAME
+              value: https://login.podpond.127.0.0.1.sslip.io:28443
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_CACHE
+              value: local
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://podpond-postgres.podpond-system.svc.cluster.local:5432/podpond_oidc
+            - name: KC_DB_USERNAME
+              value: podpond_oidc
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-oidc
+                  key: database-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: management
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: realm
+          secret:
+            secretName: podpond-oidc
+            items:
+              - key: podpond-realm.json
+                path: podpond-realm.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-oidc
+  namespace: podpond-system
+spec:
+  type: ClusterIP
+  selector:
+    app: podpond-oidc
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-oidc-network
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-oidc
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: podpond-private-kube-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-oidc-database
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: podpond-oidc
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: podpond-login
+  namespace: podpond-system
+  annotations:
+    kubernetes.io/ingress.class: podpond-private
+spec:
+  entryPoints: [podpond-https]
+  routes:
+    - kind: Rule
+      match: >-
+        Host(`login.podpond.127.0.0.1.sslip.io`) &&
+        (PathPrefix(`/realms/podpond/`) || PathPrefix(`/resources/`))
+      services:
+        - name: podpond-oidc
+          port: 8080
+  tls:
+    secretName: podpond-login-tls

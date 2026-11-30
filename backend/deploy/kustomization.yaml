@@ -1,0 +1,45 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - readonly.yaml
+  - executor.yaml
+  - watchdog.yaml
+  - worker.yaml
+patches:
+  - target:
+      name: podpond-(api|observer|readonly)
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: podpond-api
+        labels:
+          podpond.io/install-phase: api
+  - target:
+      name: podpond-(action-executor|order-api-scale|executor-ingress)
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: podpond-action-executor
+        labels:
+          podpond.io/install-phase: executor
+  - target:
+      name: podpond-watchdog(-network)?
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: podpond-watchdog
+        labels:
+          podpond.io/install-phase: watchdog
+  - target:
+      kind: Deployment
+      name: podpond-norma-worker
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: podpond-norma-worker
+        labels:
+          podpond.io/install-phase: worker

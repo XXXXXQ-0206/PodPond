@@ -1,0 +1,75 @@
+# Adapt the class, entry points, DNS names and TLS Secret names before applying.
+# The operator and Alertmanager use a private listener. The worker uses a separate cluster-only listener.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: podpond-operator
+  namespace: podpond-system
+  annotations:
+    kubernetes.io/ingress.class: podpond-private
+spec:
+  entryPoints: [podpond-https]
+  routes:
+    - kind: Rule
+      match: >-
+        Host(`podpond.example.internal`) &&
+        ((Method(`GET`) &&
+          (Path(`/api/v1/auth/session`) || Path(`/api/v1/console/snapshot`) || Path(`/api/v1/console/availability`) || Path(`/api/v1/events/stream`) || Path(`/api/v1/tools`) ||
+           Path(`/api/v1/relay/devices`) || Path(`/api/v1/relay/session`) ||
+           PathRegexp(`^/api/v1/(threads|spill|sessions)/[^/]+$`) || PathRegexp(`^/api/v1/pods/[^/]+/logs$`))) ||
+         (Method(`POST`) &&
+          (Path(`/api/v1/router/tasks`) || Path(`/api/v1/relay/claim`) || Path(`/api/v1/relay/devices`) ||
+           Path(`/api/v1/relay/session-ticket`) || PathRegexp(`^/api/v1/tools/[a-z][a-z0-9_]{0,63}/run$`) ||
+           PathRegexp(`^/api/v1/threads/[^/]+/(children|scale-proposals|remediation-proposals|approve|reject)$`) ||
+           PathRegexp(`^/api/v1/relay/devices/[a-f0-9]{32}/revoke$`) ||
+           PathRegexp(`^/api/v1/relay/model-[a-f0-9]{32}/complete$`))))
+      services:
+        - name: podpond-api
+          port: 8000
+          responseForwarding:
+            flushInterval: -1ms
+  tls:
+    secretName: podpond-operator-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: podpond-alertmanager
+  namespace: podpond-system
+  annotations:
+    kubernetes.io/ingress.class: podpond-private
+spec:
+  entryPoints: [podpond-https]
+  routes:
+    - kind: Rule
+      match: >-
+        Host(`podpond-alerts.example.internal`) && Method(`POST`) && Path(`/api/v1/webhooks/alertmanager`)
+      services:
+        - name: podpond-api
+          port: 8000
+  tls:
+    secretName: podpond-alertmanager-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: podpond-worker
+  namespace: podpond-system
+  annotations:
+    kubernetes.io/ingress.class: podpond-private
+spec:
+  entryPoints: [podpond-worker]
+  routes:
+    - kind: Rule
+      match: >-
+        Host(`podpond-workers.example.internal`) && Method(`POST`) &&
+        (Path(`/api/v1/internal/worker/claim`) || Path(`/api/v1/internal/worker/observe`) ||
+         Path(`/api/v1/internal/worker/heartbeat`) ||
+         Path(`/api/v1/internal/worker/progress`) || Path(`/api/v1/internal/worker/complete`) ||
+         Path(`/api/v1/internal/worker/retry`) ||
+         Path(`/api/v1/relay/v1/chat/completions`))
+      services:
+        - name: podpond-api
+          port: 8000
+  tls:
+    secretName: podpond-worker-tls

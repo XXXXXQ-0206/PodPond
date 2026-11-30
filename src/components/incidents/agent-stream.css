@@ -1,0 +1,421 @@
+/* Unified Codex / DeepSeek Harness style Agent execution stream */
+.ag-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 780px);
+  margin: 0 auto;
+  padding: 16px 20px 28px;
+}
+
+.trace-scroll > .ag-stream,
+.worker-conversation-flow > .ag-stream {
+  width: min(100%, 780px);
+  padding: 4px 4px 24px;
+}
+
+.ag-stream--compact {
+  padding: 14px 18px 24px;
+}
+
+.ag-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.ag-header__main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ag-header__eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.ag-header__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ag-header__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+/* Task / Prompt Bubble (Codex user bubble style) */
+.ag-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ag-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.ag-prompt__bubble {
+  max-width: 82%;
+  padding: 10px 15px;
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme="light"] .ag-prompt__bubble {
+  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+
+.ag-prompt__bubble > :first-child { margin-top: 0; }
+.ag-prompt__bubble > :last-child { margin-bottom: 0; }
+
+.ag-prompt__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* Agent Turn Container (unboxed fluid assistant canvas) */
+.ag-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ag-assistant__actor {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-secondary);
+}
+
+.ag-assistant__actor-time {
+  margin-left: auto;
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  font-weight: 430;
+  color: var(--text-tertiary);
+}
+
+.ag-assistant__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  font-weight: 430;
+  color: var(--text-tertiary);
+}
+
+/* Codex / DeepSeek Harness Reasoning Disclosure */
+.ag-thought {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ag-thought__trigger,
+.ag-activity__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in oklab, var(--text-primary) 58%, transparent);
+  font-size: 12.5px;
+  font-weight: 440;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 130ms ease, background-color 130ms ease;
+}
+
+.ag-thought__trigger:hover,
+.ag-activity__trigger:hover {
+  color: var(--text-primary);
+  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+
+.ag-thought__trigger[data-running="true"] .ag-thought__label {
+  background: linear-gradient(90deg, var(--text-tertiary) 0%, var(--text-primary) 50%, var(--text-tertiary) 100%);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: ag-shimmer 1.8s linear infinite;
+}
+
+@keyframes ag-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.ag-disclosure__chevron {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ag-disclosure__chevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+.ag-thought__body {
+  margin: 4px 0 4px 7px;
+  padding: 2px 0 2px 13px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  max-height: 12rem;
+  overflow-y: auto;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ag-thought__body > :first-child { margin-top: 0; }
+.ag-thought__body > :last-child { margin-bottom: 0; }
+
+/* Codex Activity Row & Group (Tool Calls + Execution Trace) */
+.ag-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ag-activity-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.ag-activity-group__items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 2px 18px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  margin-inline-start: 7px;
+}
+
+.ag-activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ag-activity__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ag-activity__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+}
+
+.ag-activity__icon[data-status="completed"] { color: var(--success); }
+.ag-activity__icon[data-status="failed"] { color: var(--danger); }
+.ag-activity__icon[data-status="running"] { color: var(--accent); }
+
+.ag-activity__summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-activity__meta {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.ag-activity__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ag-activity__link:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Codex Exec Card inside expanded ToolCall */
+.ag-exec-card {
+  margin: 5px 0 4px 18px;
+  border: 1px solid color-mix(in srgb, var(--border-default) 85%, transparent);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--text-primary) 3.5%, transparent);
+  overflow: hidden;
+}
+
+.ag-exec-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.ag-exec-card__head code {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.ag-exec-card__section {
+  padding: 8px 10px;
+}
+
+.ag-exec-card__section + .ag-exec-card__section {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.ag-exec-card__label {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 560;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ag-exec-card__pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Sub-agent Team Summary Block */
+.ag-team-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ag-team-member {
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 90%, transparent);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--text-primary) 2.5%, transparent);
+  overflow: hidden;
+}
+
+.ag-team-member__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-team-member__head:hover {
+  background: color-mix(in oklab, var(--text-primary) 4%, transparent);
+}
+
+.ag-team-member__status {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.ag-team-member__status[data-status="completed"] { color: var(--success); }
+.ag-team-member__status[data-status="failed"] { color: var(--danger); }
+.ag-team-member__status[data-status="running"] { color: var(--accent); }
+
+.ag-team-member__body {
+  padding: 8px 12px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* Markdown Final Response inside Agent Turn */
+.ag-response {
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+
+.ag-response > :first-child { margin-top: 0; }
+.ag-response > :last-child { margin-bottom: 0; }
+
+/* Divider between distinct incident phases */
+.ag-phase-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.ag-phase-divider::before,
+.ag-phase-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: color-mix(in srgb, var(--border-subtle) 80%, transparent);
+}

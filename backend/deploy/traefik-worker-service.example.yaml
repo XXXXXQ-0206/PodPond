@@ -1,0 +1,15 @@
+# Point the private worker DNS name to this ClusterIP Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-worker-https
+  namespace: kube-system
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: podpond-private-kube-system
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8444

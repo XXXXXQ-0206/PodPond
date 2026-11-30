@@ -1,0 +1,103 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-monitoring-dns
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [podpond-prometheus, podpond-alertmanager]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: TCP, port: 53}, {protocol: UDP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-monitoring-kubernetes-api
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [podpond-prometheus, podpond-kube-state-metrics]}
+  policyTypes: [Egress]
+  egress:
+    # K3s local deployment uses the default service CIDR.
+    - to: [{ipBlock: {cidr: 10.43.0.1/32}}]
+      ports: [{protocol: TCP, port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-prometheus
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: {app: podpond-prometheus}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: podpond-system}
+          podSelector:
+            matchLabels: {app: podpond-api}
+      ports: [{protocol: TCP, port: 9090}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: demo-app}
+          podSelector:
+            matchLabels: {app: order-api}
+      ports: [{protocol: TCP, port: 8080}]
+    - to:
+        - podSelector:
+            matchLabels: {app: podpond-kube-state-metrics}
+      ports: [{protocol: TCP, port: 8080}]
+    - to:
+        - podSelector:
+            matchLabels: {app: podpond-alertmanager}
+      ports: [{protocol: TCP, port: 9093}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-alertmanager
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: {app: podpond-alertmanager}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: podpond-prometheus}
+      ports: [{protocol: TCP, port: 9093}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: podpond-private-kube-system
+      ports: [{protocol: TCP, port: 8445}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-kube-state-metrics
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: {app: podpond-kube-state-metrics}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: podpond-prometheus}
+      ports: [{protocol: TCP, port: 8080}]

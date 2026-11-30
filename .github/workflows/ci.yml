@@ -1,0 +1,60 @@
+name: PodPond CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend-and-electron:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test -- --run
+      - run: npm run build
+      - run: npm run desktop:compile
+
+  go-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/worker-go/go.mod
+      - working-directory: backend/worker-go
+        run: |
+          go test -count=1 ./...
+          go build -o podpond-worker ./cmd/worker
+
+  backend:
+    needs: go-worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/worker-go/go.mod
+      - run: |
+          cd backend/worker-go && go build -o /tmp/podpond-worker ./cmd/worker && cd ..
+          uv sync --locked --python 3.12
+          PODPOND_TEST_NORMA_BINARY=/tmp/podpond-worker uv run --locked pytest -q tests
+
+  rust-tray-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.1
+      - run: cargo test --manifest-path src-tauri/Cargo.toml

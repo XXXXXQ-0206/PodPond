@@ -1,0 +1,146 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: podpond-action-executor
+  namespace: podpond-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: podpond-order-api-scale
+  namespace: demo-app
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["order-api"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["redis-store"]
+    verbs: ["patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["order-api"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["redis-store"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: podpond-order-api-scale
+  namespace: demo-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: podpond-order-api-scale
+subjects:
+  - kind: ServiceAccount
+    name: podpond-action-executor
+    namespace: podpond-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-action-executor
+  namespace: podpond-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: podpond-action-executor
+  template:
+    metadata:
+      labels:
+        app: podpond-action-executor
+    spec:
+      serviceAccountName: podpond-action-executor
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: executor
+          image: podpond-control-plane:0.1.0
+          command: ["/opt/venv/bin/uvicorn"]
+          args: ["app.executor:app", "--host", "0.0.0.0", "--port", "8001", "--no-proxy-headers"]
+          ports:
+            - name: http
+              containerPort: 8001
+          env:
+            - name: PODPOND_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-api
+                  key: PODPOND_DATABASE_URL
+            - name: PODPOND_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-api
+                  key: PODPOND_REDIS_URL
+            - name: PODPOND_EXECUTOR_SHARED_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-api
+                  key: PODPOND_EXECUTOR_SHARED_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 25m
+              memory: 96Mi
+            limits:
+              memory: 192Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-action-executor
+  namespace: podpond-system
+spec:
+  type: ClusterIP
+  selector:
+    app: podpond-action-executor
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-executor-ingress
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-action-executor
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: podpond-api
+      ports:
+        - protocol: TCP
+          port: 8001

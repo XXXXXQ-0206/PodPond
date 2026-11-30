@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - discovery.yaml
+  - services.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: podpond-prometheus
+    namespace: monitoring
+    files: [prometheus.yaml, rules.yaml]
+  - name: podpond-alertmanager
+    namespace: monitoring
+    files: [alertmanager.yaml]

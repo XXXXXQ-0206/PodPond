@@ -1,0 +1,33 @@
+image:
+  registry: docker.io
+  repository: rancher/mirrored-library-traefik
+  tag: "3.5.1"
+ingressClass:
+  enabled: false
+providers:
+  kubernetesIngress:
+    enabled: false
+  kubernetesCRD:
+    enabled: true
+    ingressClass: podpond-private
+    namespaces: [podpond-system]
+service:
+  type: ClusterIP
+ports:
+  web:
+    expose: {default: false}
+  websecure:
+    expose: {default: false}
+  podpond-https:
+    port: 8445
+    expose: {default: true}
+    exposedPort: 28443
+    protocol: TCP
+    transport:
+      respondingTimeouts:
+        writeTimeout: 0s
+  podpond-worker:
+    port: 8444
+    expose: {default: false}
+    exposedPort: 8444
+    protocol: TCP

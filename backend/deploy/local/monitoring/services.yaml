@@ -1,0 +1,199 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: podpond-prometheus
+  namespace: monitoring
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-prometheus
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: podpond-prometheus}
+  template:
+    metadata:
+      labels: {app: podpond-prometheus}
+    spec:
+      serviceAccountName: podpond-monitoring
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.5.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/podpond/prometheus.yaml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=7d
+            - --storage.tsdb.retention.size=512MB
+          ports:
+            - {name: http, containerPort: 9090}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 384Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/podpond, readOnly: true}
+            - {name: storage, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap: {name: podpond-prometheus}
+        - name: storage
+          persistentVolumeClaim: {claimName: podpond-prometheus}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-prometheus
+  namespace: monitoring
+spec:
+  selector: {app: podpond-prometheus}
+  ports: [{name: http, port: 9090, targetPort: http}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: podpond-alertmanager
+  namespace: monitoring
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 256Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-alertmanager
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: podpond-alertmanager}
+  template:
+    metadata:
+      labels: {app: podpond-alertmanager}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alertmanager
+          image: quay.io/prometheus/alertmanager:v0.28.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/podpond/alertmanager.yaml
+            - --storage.path=/alertmanager
+            - --cluster.listen-address=
+          ports:
+            - {name: http, containerPort: 9093}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/podpond, readOnly: true}
+            - {name: webhook, mountPath: /etc/podpond-webhook, readOnly: true}
+            - {name: storage, mountPath: /alertmanager}
+      volumes:
+        - name: config
+          configMap: {name: podpond-alertmanager}
+        - name: webhook
+          secret:
+            secretName: podpond-alertmanager-webhook
+            defaultMode: 0440
+            items:
+              - {key: token, path: token}
+              - {key: ca.crt, path: ca.crt}
+        - name: storage
+          persistentVolumeClaim: {claimName: podpond-alertmanager}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-alertmanager
+  namespace: monitoring
+spec:
+  selector: {app: podpond-alertmanager}
+  ports: [{name: http, port: 9093, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-kube-state-metrics
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: podpond-kube-state-metrics}
+  template:
+    metadata:
+      labels: {app: podpond-kube-state-metrics}
+    spec:
+      serviceAccountName: podpond-monitoring
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.17.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --namespaces=demo-app
+            - --resources=pods
+            - --metric-allowlist=kube_pod_container_status_last_terminated_reason,kube_pod_container_status_terminated_reason
+          ports:
+            - {name: metrics, containerPort: 8080}
+            - {name: telemetry, containerPort: 8081}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-kube-state-metrics
+  namespace: monitoring
+spec:
+  selector: {app: podpond-kube-state-metrics}
+  ports: [{name: metrics, port: 8080, targetPort: metrics}]

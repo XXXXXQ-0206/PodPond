@@ -1,0 +1,20 @@
+# Strategic merge patch for Deployment/podpond-api in podpond-system.
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: PODPOND_UPSTREAM_CA_BUNDLE
+              value: /etc/podpond/upstream-ca/ca-bundle.pem
+          volumeMounts:
+            - name: upstream-ca
+              mountPath: /etc/podpond/upstream-ca
+              readOnly: true
+      volumes:
+        - name: upstream-ca
+          configMap:
+            name: podpond-upstream-ca
+            items:
+              - key: ca-bundle.pem
+                path: ca-bundle.pem

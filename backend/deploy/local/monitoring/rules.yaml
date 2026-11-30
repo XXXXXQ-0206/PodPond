@@ -1,0 +1,31 @@
+groups:
+  - name: podpond-demo
+    rules:
+      - alert: DemoOrderRedisUnavailable
+        expr: min(podpond_order_redis_available{namespace="demo-app",job="podpond-order-api"}) == 0
+        for: 10s
+        labels:
+          namespace: demo-app
+          workload: redis-store
+          severity: warning
+        annotations:
+          summary: order-api cannot complete a Redis PING.
+      - alert: DemoOrderApiHighTraffic
+        expr: sum(rate(http_requests_total{namespace="demo-app",job="podpond-order-api",path="/health"}[20s])) > 8
+        for: 5s
+        labels:
+          namespace: demo-app
+          workload: order-api
+          severity: warning
+        annotations:
+          summary: order-api received more than eight health requests per second.
+      - alert: DemoPodOOMKilled
+        expr: |
+          max by (namespace, pod) (
+            kube_pod_container_status_last_terminated_reason{namespace="demo-app",reason="OOMKilled"} == 1
+            or kube_pod_container_status_terminated_reason{namespace="demo-app",reason="OOMKilled"} == 1
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A container in this demo-app Pod terminated with OOMKilled.

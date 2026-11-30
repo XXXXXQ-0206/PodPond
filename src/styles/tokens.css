@@ -1,0 +1,44 @@
+/* Local names bind the SRE components to the shared Focus / Prescription desktop theme. */
+:root {
+  --font-ui: var(--font-sans-default);
+  --font-code: var(--font-mono-default);
+  --surface-window: var(--color-surface);
+  --surface-shell: var(--app-color-background-shell);
+  --surface-panel: var(--color-background-panel);
+  --surface-frame-radius: var(--radius-sm-base, 6px) var(--radius-sm-base, 6px) var(--radius-xs-base, 4px);
+  --surface-frame-stroke: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --surface-frame-shadow: var(--surface-frame-stroke), var(--shadow-card, 0 4px 16px 0 rgba(0, 0, 0, 0.05));
+  --surface-control: var(--app-color-background-control);
+  --surface-control-hover: var(--app-color-background-button-secondary-hover);
+  --surface-raised: var(--app-color-background-editor-opaque);
+  --surface-subtle: var(--color-background-primary-soft-alpha);
+  --text-primary: var(--color-text);
+  --text-secondary: var(--app-color-text-foreground-secondary);
+  --text-tertiary: var(--app-color-text-foreground-tertiary);
+  --text-disabled: var(--color-text-tertiary);
+  --border-subtle: var(--app-color-border-light);
+  --border-default: var(--app-color-border);
+  --border-strong: var(--app-color-border-heavy);
+  --border-focus: var(--app-color-border-focus);
+  --accent: var(--app-color-text-accent);
+  --accent-strong: var(--color-text-header-upgrade);
+  --accent-surface: var(--app-color-background-accent);
+  --success: var(--color-cx-success);
+  --warning: var(--color-cx-warning);
+  --danger: var(--color-cx-danger);
+  --info: var(--accent);
+  --success-surface: color-mix(in srgb, var(--success) 12%, transparent);
+  --warning-surface: color-mix(in srgb, var(--warning) 12%, transparent);
+  --danger-surface: color-mix(in srgb, var(--danger) 12%, transparent);
+  --info-surface: var(--accent-surface);
+  --shadow-window: var(--shadow-dropdown-overlay);
+  --shadow-popover: var(--shadow-dropdown-overlay);
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-xl);
+  --radius-overlay: var(--radius-2xl);
+  --transition-fast: 120ms var(--ease-out);
+}
+
+:root[data-theme="light"] {
+  --surface-frame-stroke: 0 0 0 0.5px color(srgb 0.101961 0.109804 0.121569 / 0.04);
+}

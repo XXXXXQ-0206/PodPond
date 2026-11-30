@@ -1,0 +1,26 @@
+# Keep the existing NSIS upgrade identity across the product rename.
+appId: dev.super-aiops.console
+productName: PodPond
+electronDist: node_modules/electron/dist
+artifactName: PodPond-${version}-Setup.${ext}
+directories:
+  output: release/podpond
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+  - THIRD_PARTY_NOTICES.md
+extraResources:
+  - from: src-tauri/target/release/podpond-tray.exe
+    to: tray-sidecar.exe
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: src-tauri/icons/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

@@ -1,0 +1,139 @@
+.worktree-graph { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.worktree-graph.is-expanded { position: fixed; z-index: 1000; inset: 24px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-window); box-shadow: 0 14px 44px color-mix(in srgb, var(--text-primary) 22%, transparent); }
+.wg-canvas {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 6px 52px;
+  background-color: var(--surface-canvas);
+  background-image: radial-gradient(circle, var(--border-strong) 0.65px, transparent 0.75px);
+  background-size: 16px 16px;
+  background-position: 1px 1px;
+  cursor: default;
+}
+.wg-stage {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 0 auto;
+}
+.wg-canvas-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.wg-edges { position: absolute; inset: 0 auto auto 0; overflow: visible; pointer-events: none; }
+.wg-edge { fill: none; stroke: var(--text-tertiary); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .78; vector-effect: non-scaling-stroke; }
+.wg-edge:not(.wg-edge-agent) {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: wg-edge-grow 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.wg-edge-trunk { opacity: .66; }
+.wg-edge-agent {
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+  opacity: .88;
+  animation: wg-edge-agent-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards, wg-edge-flow 1.4s linear infinite;
+}
+.wg-node-wrap {
+  position: absolute;
+}
+.wg-node-wrap:not(.router) {
+  transform-origin: top center;
+  animation: wg-node-enter 420ms cubic-bezier(0.22, 1.22, 0.36, 1) backwards;
+}
+.wg-node {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 7px 9px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 7%, transparent);
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+.wg-node:hover { border-color: var(--border-strong); background: var(--surface-control-hover); }
+.wg-node:focus-visible, .wg-disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wg-node.is-selected { border: 2px solid var(--accent); background: var(--accent-surface); }
+.wg-node-wrap.router { z-index: 2; }
+.wg-router-node { border-color: var(--accent); background: var(--surface-control); cursor: default; }
+.wg-card-heading { display: flex; min-width: 0; align-items: center; gap: 5px; }
+.wg-kind { overflow: hidden; color: var(--text-secondary); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.wg-status-text { margin-left: auto; font-size: 9px; white-space: nowrap; }
+.wg-status-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
+.wg-status-dot.running { background: var(--accent); animation: wg-pulse 1.5s ease-in-out infinite; }
+.wg-status-dot.pending { background: var(--warning); }
+.wg-status-dot.complete { background: var(--success); }
+.wg-status-dot.failed { background: var(--danger); }
+.wg-status-text.running, .wg-router-status { color: var(--accent); }
+.wg-status-text.pending { color: var(--warning); }
+.wg-status-text.complete { color: var(--success); }
+.wg-status-text.failed { color: var(--danger); }
+.wg-title { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--text-primary); font-size: 12px; font-weight: 590; line-height: 15px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.wg-meta, .wg-summary { display: block; min-width: 0; overflow: hidden; color: var(--text-tertiary); font-size: 9px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.wg-summary { display: -webkit-box; line-height: 12px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.wg-router-status { margin-top: auto; font-size: 9px; }
+.wg-disclosure { position: absolute; z-index: 2; top: 4px; right: 4px; display: grid; width: 20px; height: 20px; place-items: center; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--surface-panel); color: var(--text-secondary); cursor: pointer; }
+.wg-disclosure:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.wg-node:has(+ .wg-disclosure) .wg-card-heading { padding-right: 17px; }
+.wg-canvas-inner[data-compact="true"] .wg-node { padding-inline: 6px; }
+.wg-canvas-inner[data-compact="true"] .wg-title { font-size: 13px; }
+.wg-canvas-inner[data-compact="true"] .wg-summary { display: none; }
+.wg-canvas-inner[data-compact="true"] .wg-disclosure { top: 4px; right: 4px; width: 16px; height: 17px; }
+.wg-empty { position: absolute; bottom: 50px; left: 50%; max-width: calc(100% - 32px); transform: translateX(-50%); color: var(--text-tertiary); font-size: 11px; text-align: center; pointer-events: none; }
+.wg-controls { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--surface-panel); box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 10%, transparent); }
+.wg-controls button { display: grid; width: 25px; height: 24px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.wg-controls button:hover { background: var(--surface-control-hover); color: var(--text-primary); }
+.wg-controls span { min-width: 34px; color: var(--text-secondary); font: 9px var(--font-code); text-align: center; }
+@keyframes wg-pulse { 50% { opacity: .4; } }
+@keyframes wg-node-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes wg-edge-grow {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes wg-edge-agent-enter {
+  from {
+    opacity: 0;
+    stroke-width: 0.8;
+  }
+  to {
+    stroke-width: 1.5;
+  }
+}
+@keyframes wg-edge-flow {
+  from { stroke-dashoffset: 14; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wg-stage, .wg-canvas-inner, .wg-node-wrap, .wg-node { transition: none; }
+  .wg-status-dot.running, .wg-node-wrap:not(.router), .wg-edge:not(.wg-edge-agent), .wg-edge-agent { animation: none; }
+}

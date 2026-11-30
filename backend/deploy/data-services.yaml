@@ -1,0 +1,185 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-postgres
+  namespace: podpond-system
+spec:
+  clusterIP: None
+  selector:
+    app: podpond-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: podpond-postgres
+  namespace: podpond-system
+spec:
+  serviceName: podpond-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: podpond-postgres
+  template:
+    metadata:
+      labels:
+        app: podpond-postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: podpond
+            - name: POSTGRES_USER
+              value: podpond
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-storage
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "podpond", "-d", "podpond"]
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "podpond", "-d", "podpond"]
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: tmp
+              mountPath: /tmp
+            - name: socket
+              mountPath: /run/postgresql
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: socket
+          emptyDir:
+            sizeLimit: 16Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podpond-redis
+  namespace: podpond-system
+spec:
+  clusterIP: None
+  selector:
+    app: podpond-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: podpond-redis
+  namespace: podpond-system
+spec:
+  serviceName: podpond-redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app: podpond-redis
+  template:
+    metadata:
+      labels:
+        app: podpond-redis
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:7.4-alpine
+          command: ["sh", "-c"]
+          args:
+            - >-
+              exec redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction
+              --requirepass "${PODPOND_REDIS_PASSWORD:?Redis password is required}"
+          ports:
+            - name: redis
+              containerPort: 6379
+          env:
+            - name: PODPOND_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-storage
+                  key: REDIS_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            exec:
+              command: ["sh", "-c", 'test "$(REDISCLI_AUTH="$PODPOND_REDIS_PASSWORD" redis-cli ping)" = PONG']
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'test "$(REDISCLI_AUTH="$PODPOND_REDIS_PASSWORD" redis-cli ping)" = PONG']
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

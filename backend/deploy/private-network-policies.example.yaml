@@ -1,0 +1,147 @@
+# Replace ingress/DNS selectors and API/OIDC endpoints to match the target cluster.
+# The sample IPs are documentation ranges and will not reach any real service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-api-private-ingress
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: podpond-private-kube-system
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-api-and-executor-egress
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [podpond-api, podpond-action-executor]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Kubernetes API Service ClusterIP and its control-plane endpoint. Add all endpoints where applicable.
+    - to:
+        - ipBlock:
+            cidr: 198.51.100.10/32
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-api-integrations-egress
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-action-executor
+      ports:
+        - protocol: TCP
+          port: 8001
+    # Repeat the peer for each address used by the IdP discovery/JWKS origin, or use its egress gateway.
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.20/32
+      ports:
+        - protocol: TCP
+          port: 443
+    # When Prometheus is enabled, add a separate namespace + workload selector and its target port here.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-worker-network
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-norma-worker
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: podpond-private-kube-system
+      ports:
+        - protocol: TCP
+          port: 8444
+    # Replace with the cluster-only Traefik Service ClusterIP for CNI paths that inspect egress pre-DNAT.
+    - to:
+        - ipBlock:
+            cidr: 198.51.100.20/32
+      ports:
+        - protocol: TCP
+          port: 443

@@ -1,0 +1,455 @@
+import { identifier, record } from './control-plane-protocol';
+
+const toolName = 'observe_demo_app';
+const legacyObservations = ['readiness', 'events', 'logs'] as const;
+const observationKinds = [...legacyObservations, 'rollout', 'endpoints', 'metrics'] as const;
+const maxCompletionTokens = 2048;
+const maxDrilldownObservations = 3;
+const maxMessageChars = 64 * 1024;
+const maxTotalChars = 128 * 1024;
+export const maxRelayJsonBytes = 384 * 1024;
+export const teamRelayScope = 'assigned-observation-v3';
+export const drilldownRelayScope = 'assigned-observation-v4';
+export const relayScope = drilldownRelayScope;
+
+type Observation = typeof observationKinds[number];
+type DelegationType = 'diagnostician' | 'recovery_reviewer';
+type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
+type RelayTool = { type: 'function'; function: {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+} };
+type AgentDelegation = { agent_type: DelegationType; prompt: string };
+type AgentResult = { agent_type: DelegationType; result: string };
+type Message =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; content: string; tool_call_id: string };
+
+const observationTool = (scope: readonly Observation[]) => ({
+  type: 'function',
+  function: {
+    name: toolName,
+    description: 'Read the assigned demo-app target using one bounded Kubernetes observation.',
+    parameters: {
+      type: 'object',
+      properties: { observation: { type: 'string', enum: scope } },
+      required: ['observation'],
+      additionalProperties: false,
+    },
+  },
+} as const);
+
+export type RelayRequest = {
+  messages: Message[];
+  tools?: RelayTool[];
+  max_tokens: number;
+  requested_model?: string;
+};
+
+const maxDelegationPromptChars = 3000;
+const delegationRoles: readonly DelegationType[] = ['diagnostician', 'recovery_reviewer'];
+const delegationTool: RelayTool = {
+  type: 'function',
+  function: {
+    name: 'delegate_sre_team',
+    description: 'Run two fixed SRE review agents against the assigned observation. They have no cluster tools.',
+    parameters: {
+      type: 'object',
+      properties: {
+        delegations: {
+          type: 'array', minItems: 2, maxItems: 2,
+          items: {
+            type: 'object',
+            properties: {
+              agent_type: { type: 'string', enum: delegationRoles },
+              prompt: { type: 'string', minLength: 1, maxLength: maxDelegationPromptChars },
+            },
+            required: ['agent_type', 'prompt'], additionalProperties: false,
+          },
+        },
+      },
+      required: ['delegations'], additionalProperties: false,
+    },
+  },
+};
+
+function exactFields(value: Record<string, unknown>, fields: string[]) {
+  if (Object.keys(value).some(key => !fields.includes(key))) throw new Error('Invalid relay fields');
+}
+
+function boundedText(value: unknown, max: number): string {
+  if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new Error('Invalid relay text');
+  return value;
+}
+
+function completedAgentResults(content: string): AgentResult[] {
+  const envelope = record(JSON.parse(content));
+  exactFields(envelope, ['delegations']);
+  if (!Array.isArray(envelope.delegations) || envelope.delegations.length !== delegationRoles.length) {
+    throw new Error('Invalid relay team result');
+  }
+  const results = envelope.delegations.map((item, index) => {
+    const delegation = record(item);
+    exactFields(delegation, ['agent_type', 'result']);
+    const role = delegationRoles[index];
+    if (delegation.agent_type !== role || typeof delegation.result !== 'string' ||
+        !delegation.result.trim() || delegation.result.length > 4_000) {
+      throw new Error('Invalid relay team result');
+    }
+    return { agent_type: role, result: delegation.result };
+  });
+  return results;
+}
+
+function parseSingleToolCall(
+  rawCall: unknown,
+  tools: readonly RelayTool[],
+  allowedNames: readonly string[],
+  observedKinds: readonly Observation[],
+  expectedIndex: number,
+): ToolCall {
+  const call = record(rawCall);
+  exactFields(call, ['id', 'type', 'function', 'index']);
+  if (call.type !== 'function' || (call.index !== undefined && call.index !== expectedIndex)) {
+    throw new Error('Invalid relay tool call');
+  }
+  const fn = record(call.function);
+  exactFields(fn, ['name', 'arguments']);
+  if (typeof fn.name !== 'string' || !allowedNames.includes(fn.name)) throw new Error('Invalid relay tool');
+  const expectedName = fn.name;
+  const maxArgChars = expectedName === delegationTool.function.name ? 8192 : 4096;
+  const args = record(JSON.parse(boundedText(fn.arguments, maxArgChars)));
+  let normalized: Record<string, unknown>;
+  if (expectedName === toolName) {
+    exactFields(args, ['observation']);
+    const assigned = record(record(tools[0].function.parameters).properties).observation;
+    const allowed = record(assigned).enum;
+    if (typeof args.observation !== 'string' || !Array.isArray(allowed) || !allowed.includes(args.observation) ||
+        observedKinds.includes(args.observation as Observation)) {
+      throw new Error('Invalid relay observation');
+    }
+    normalized = { observation: args.observation };
+  } else if (expectedName === delegationTool.function.name) {
+    exactFields(args, ['delegations']);
+    if (!Array.isArray(args.delegations) || args.delegations.length !== delegationRoles.length) {
+      const count = Array.isArray(args.delegations) ? args.delegations.length : typeof args.delegations;
+      throw new Error(`Invalid relay team delegation (count=${count})`);
+    }
+    const rawDelegations = args.delegations.map(item => {
+      const delegation = record(item);
+      exactFields(delegation, ['agent_type', 'prompt']);
+      if (typeof delegation.agent_type !== 'string' ||
+          !delegationRoles.includes(delegation.agent_type as DelegationType) ||
+          typeof delegation.prompt !== 'string' || !delegation.prompt.trim() ||
+          delegation.prompt.length > maxDelegationPromptChars) {
+        const promptLen = typeof delegation.prompt === 'string' ? delegation.prompt.length : typeof delegation.prompt;
+        throw new Error(`Invalid relay team delegation (role=${String(delegation.agent_type)}, promptLen=${promptLen})`);
+      }
+      return { agent_type: delegation.agent_type as DelegationType, prompt: delegation.prompt.trim() };
+    });
+    if (new Set(rawDelegations.map(item => item.agent_type)).size !== delegationRoles.length ||
+        delegationRoles.some(role => !rawDelegations.some(item => item.agent_type === role))) {
+      throw new Error('Incomplete relay team delegation');
+    }
+    const delegations = delegationRoles.map(role => rawDelegations.find(item => item.agent_type === role)!);
+    normalized = { delegations };
+  } else throw new Error('Invalid relay tool');
+  const id = identifier(call.id);
+  if (id.length > 128) throw new Error('Invalid relay tool call identifier');
+  return { id, type: 'function', function: {
+    name: expectedName, arguments: JSON.stringify(normalized),
+  } };
+}
+
+function toolCalls(
+  input: unknown, tools: readonly RelayTool[] | undefined, allowedNames: readonly string[],
+  observedKinds: readonly Observation[],
+): ToolCall[] {
+  if (!tools || !allowedNames.length || !Array.isArray(input) || !input.length) {
+    const count = Array.isArray(input) ? input.length : typeof input;
+    throw new Error(`Invalid relay tool calls (count=${count}, allowed=${allowedNames.join(',') || 'none'})`);
+  }
+  if (input.length === 1) {
+    return [parseSingleToolCall(input[0], tools, allowedNames, observedKinds, 0)];
+  }
+  if (allowedNames.length <= 1 || input.length > 6) {
+    throw new Error(`Invalid relay tool calls (count=${input.length}, allowed=${allowedNames.join(',')})`);
+  }
+  const validCalls = input.map((entry, idx) => parseSingleToolCall(entry, tools, allowedNames, observedKinds, idx));
+  return [validCalls[0]];
+}
+
+function toolScope(tools: readonly RelayTool[] | undefined): Observation[] {
+  if (!tools?.length) return [];
+  const params = record(tools[0].function.parameters);
+  const obs = record(record(params.properties).observation);
+  return Array.isArray(obs.enum) ? (obs.enum as Observation[]) : [];
+}
+
+function checkedTools(input: unknown): RelayTool[] {
+  if (!Array.isArray(input) || (input.length !== 1 && input.length !== 2)) throw new Error('Invalid relay tools');
+  const items = input.map(record);
+  const item = items[0];
+  exactFields(item, ['type', 'function']);
+  const fn = record(item.function);
+  exactFields(fn, ['name', 'description', 'parameters']);
+  if (item.type !== 'function' || fn.name !== toolName) throw new Error('Invalid relay tool');
+  if (fn.description !== undefined) boundedText(fn.description, 1024);
+  const schema = record(fn.parameters);
+  exactFields(schema, ['type', 'properties', 'required', 'additionalProperties']);
+  const properties = record(schema.properties);
+  exactFields(properties, ['observation']);
+  const observation = record(properties.observation);
+  exactFields(observation, ['type', 'enum']);
+  const scope = observation.enum;
+  if (schema.type !== 'object' || schema.additionalProperties !== false ||
+      !Array.isArray(schema.required) || schema.required.length !== 1 || schema.required[0] !== 'observation' ||
+      observation.type !== 'string' || !Array.isArray(scope) ||
+      scope.length < 1 || scope.length > observationKinds.length ||
+      new Set(scope).size !== scope.length ||
+      !scope.every(kind => observationKinds.includes(kind))) {
+    throw new Error('Invalid relay observation schema');
+  }
+  if (items.length === 1 && scope.length !== 1 &&
+      !(scope.length === legacyObservations.length && legacyObservations.every(kind => scope.includes(kind)))) {
+    throw new Error('Invalid relay observation schema');
+  }
+  const assignedObservationTool = observationTool(scope as Observation[]);
+  if (items.length === 1) return [assignedObservationTool];
+
+  const team = items[1];
+  exactFields(team, ['type', 'function']);
+  const teamFunction = record(team.function);
+  exactFields(teamFunction, ['name', 'description', 'parameters']);
+  if (team.type !== 'function' || teamFunction.name !== delegationTool.function.name ||
+      teamFunction.description !== delegationTool.function.description) throw new Error('Invalid relay team tool');
+  const teamSchema = record(teamFunction.parameters);
+  exactFields(teamSchema, ['type', 'properties', 'required', 'additionalProperties']);
+  const teamProperties = record(teamSchema.properties);
+  exactFields(teamProperties, ['delegations']);
+  const delegations = record(teamProperties.delegations);
+  exactFields(delegations, ['type', 'minItems', 'maxItems', 'items']);
+  const delegationSchema = record(delegations.items);
+  exactFields(delegationSchema, ['type', 'properties', 'required', 'additionalProperties']);
+  const delegationProperties = record(delegationSchema.properties);
+  exactFields(delegationProperties, ['agent_type', 'prompt']);
+  const role = record(delegationProperties.agent_type);
+  exactFields(role, ['type', 'enum']);
+  const prompt = record(delegationProperties.prompt);
+  exactFields(prompt, ['type', 'minLength', 'maxLength']);
+  if (teamSchema.type !== 'object' || teamSchema.additionalProperties !== false ||
+      !Array.isArray(teamSchema.required) || teamSchema.required.length !== 1 || teamSchema.required[0] !== 'delegations' ||
+      delegations.type !== 'array' || delegations.minItems !== 2 || delegations.maxItems !== 2 ||
+      delegationSchema.type !== 'object' || delegationSchema.additionalProperties !== false ||
+      !Array.isArray(delegationSchema.required) || delegationSchema.required.length !== 2 ||
+      !delegationSchema.required.includes('agent_type') || !delegationSchema.required.includes('prompt') ||
+      role.type !== 'string' || JSON.stringify(role.enum) !== JSON.stringify(delegationRoles) ||
+      prompt.type !== 'string' || prompt.minLength !== 1 || prompt.maxLength !== maxDelegationPromptChars) {
+    throw new Error('Invalid relay team schema');
+  }
+  return [assignedObservationTool, delegationTool];
+}
+
+function allowedNextTools(
+  tools: readonly RelayTool[] | undefined,
+  observedKinds: readonly Observation[],
+  delegated: ReadonlySet<DelegationType>,
+): string[] {
+  if (!tools) return [];
+  const scope = toolScope(tools);
+  const teamEnabled = tools.some(tool => tool.function.name === delegationTool.function.name);
+  const maxObs = teamEnabled ? Math.min(maxDrilldownObservations, scope.length) : 1;
+  if (!observedKinds.length) return [toolName];
+  if (teamEnabled && delegationRoles.some(role => !delegated.has(role))) {
+    return observedKinds.length < maxObs ? [toolName, delegationTool.function.name] : [delegationTool.function.name];
+  }
+  return [];
+}
+
+export function parseRelayClaim(raw: unknown) {
+  const claim = record(raw);
+  exactFields(claim, ['id', 'leaseToken', 'request']);
+  const input = record(claim.request);
+  exactFields(input, ['messages', 'tools', 'max_tokens', 'model', 'requested_model', 'stream', 'stream_options', 'thinking']);
+  if (input.model !== undefined) boundedText(input.model, 128);
+  let requestedModel: string | undefined;
+  if (input.requested_model !== undefined) {
+    const cleanModel = boundedText(input.requested_model, 128).trim();
+    if (!/^[A-Za-z0-9._:/-]{1,128}$/.test(cleanModel)) throw new Error('Invalid requested model');
+    requestedModel = cleanModel;
+  }
+  if (input.stream !== undefined && typeof input.stream !== 'boolean') throw new Error('Invalid relay stream flag');
+  if (input.stream_options !== undefined) {
+    const options = record(input.stream_options);
+    exactFields(options, ['include_usage']);
+    if (options.include_usage !== true) throw new Error('Invalid relay stream options');
+  }
+  if (input.thinking !== undefined) {
+    const thinking = record(input.thinking);
+    exactFields(thinking, ['type']);
+    if (thinking.type !== 'disabled') throw new Error('Invalid relay thinking mode');
+  }
+  if (!Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 18) throw new Error('Invalid relay messages');
+  const tools = input.tools === undefined ? undefined : checkedTools(input.tools);
+
+  const messages: Message[] = [];
+  let totalChars = 0;
+  let expectedToolResult: string | undefined;
+  const observedKinds: Observation[] = [];
+  let pendingObservationKind: Observation | undefined;
+  let expectedResultName: string | undefined;
+  let expectedDelegations: AgentDelegation[] = [];
+  const delegated = new Set<DelegationType>();
+  for (const [index, rawMessage] of input.messages.entries()) {
+    const message = record(rawMessage);
+    exactFields(message, ['role', 'content', 'tool_calls', 'tool_call_id']);
+    const content = message.content === null || message.content === undefined
+      ? null : boundedText(message.content, maxMessageChars);
+    totalChars += content?.length ?? 0;
+    if (totalChars > maxTotalChars) throw new Error('Relay messages exceed size limit');
+    if (message.role === 'tool') {
+      const id = identifier(message.tool_call_id);
+      if (id !== expectedToolResult || message.tool_calls !== undefined || content === null) throw new Error('Invalid relay tool result');
+      messages.push({ role: 'tool', content, tool_call_id: id });
+      expectedToolResult = undefined;
+      const completedTool = expectedResultName;
+      if (completedTool === toolName && pendingObservationKind) observedKinds.push(pendingObservationKind);
+      if (completedTool === delegationTool.function.name) {
+        completedAgentResults(content);
+        for (const delegation of expectedDelegations) delegated.add(delegation.agent_type);
+      }
+      expectedResultName = undefined;
+      pendingObservationKind = undefined;
+      expectedDelegations = [];
+    } else if (!expectedToolResult && message.tool_call_id === undefined) {
+      if (message.role === 'assistant') {
+        const nextAllowed = allowedNextTools(tools, observedKinds, delegated);
+        const calls = message.tool_calls === undefined ? undefined : toolCalls(message.tool_calls, tools, nextAllowed, observedKinds);
+        if ((nextAllowed.length && !calls) || (!calls && !content)) throw new Error('Invalid relay assistant message');
+        messages.push({ role: 'assistant', content, ...(calls && { tool_calls: calls }) });
+        expectedToolResult = calls?.[0].id;
+        expectedResultName = calls?.[0].function.name;
+        if (calls?.[0].function.name === toolName) {
+          const args = record(JSON.parse(calls[0].function.arguments));
+          pendingObservationKind = args.observation as Observation;
+        } else if (calls?.[0].function.name === delegationTool.function.name) {
+          const args = record(JSON.parse(calls[0].function.arguments));
+          expectedDelegations = args.delegations as AgentDelegation[];
+        }
+      } else if ((message.role === 'user' || (message.role === 'system' && index === 0)) &&
+                 message.tool_calls === undefined && content !== null && content.trim()) {
+        messages.push({ role: message.role, content });
+      } else throw new Error('Invalid relay message role or content');
+    } else throw new Error('Invalid relay message sequence');
+  }
+  if (expectedToolResult || !messages.some(message => message.role === 'user')) throw new Error('Incomplete relay messages');
+  const maxTokens = input.max_tokens ?? 1200;
+  if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > maxCompletionTokens) {
+    throw new Error('Invalid relay completion budget');
+  }
+  const request: RelayRequest = { messages, max_tokens: maxTokens };
+  if (tools) request.tools = tools;
+  if (requestedModel) request.requested_model = requestedModel;
+  return { id: identifier(claim.id), leaseToken: identifier(claim.leaseToken), request };
+}
+
+function relayProgress(request: RelayRequest) {
+  const observedKinds: Observation[] = [];
+  const delegated = new Set<DelegationType>();
+  let pending: ToolCall | undefined;
+  for (const message of request.messages) {
+    if (message.role === 'assistant' && message.tool_calls) {
+      pending = message.tool_calls[0];
+      continue;
+    }
+    if (message.role !== 'tool' || !pending || message.tool_call_id !== pending.id) continue;
+    if (pending.function.name === toolName) {
+      const args = record(JSON.parse(pending.function.arguments));
+      observedKinds.push(args.observation as Observation);
+    }
+    if (pending.function.name === delegationTool.function.name) {
+      for (const delegation of completedAgentResults(message.content)) delegated.add(delegation.agent_type);
+    }
+    pending = undefined;
+  }
+  return { observedKinds, delegated };
+}
+
+export function relayProviderBody(request: RelayRequest, profile: { model: string; officialDeepSeek: boolean }) {
+  const progress = relayProgress(request);
+  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated);
+  const toolChoice = nextTools.length === 1
+    ? { type: 'function', function: { name: nextTools[0] } }
+    : nextTools.length > 1 ? 'required' : 'none';
+  return {
+    model: profile.model,
+    stream: false,
+    messages: request.messages,
+    max_tokens: request.max_tokens,
+    ...(request.tools && { tools: request.tools }),
+    ...(request.tools && nextTools.length > 0 && { parallel_tool_calls: false }),
+    ...(profile.officialDeepSeek && { thinking: { type: 'disabled' } }),
+    ...(profile.officialDeepSeek && request.tools && { tool_choice: toolChoice }),
+  };
+}
+
+export function relayCompletion(raw: unknown, model: string, providerKey: string, request: RelayRequest) {
+  const response = record(raw);
+  if (!Array.isArray(response.choices) || response.choices.length !== 1) throw new Error('Invalid relay completion');
+  const choice = record(response.choices[0]);
+  const message = record(choice.message);
+  if (message.role !== 'assistant') throw new Error('Invalid provider role');
+  const safe = (text: string) => providerKey ? text.replaceAll(providerKey, '••••') : text;
+  const content = message.content == null ? null : safe(boundedText(message.content, maxMessageChars)).slice(0, 12_000);
+  const progress = relayProgress(request);
+  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated);
+  const calls = message.tool_calls == null
+    ? undefined
+    : toolCalls(message.tool_calls, request.tools, nextTools, progress.observedKinds);
+  if ((nextTools.length && !calls) || (!nextTools.length && calls) ||
+      (calls && providerKey && calls.some(call => JSON.stringify(call).includes(providerKey)))) {
+    throw new Error('Provider returned an unauthorized tool call');
+  }
+  const finish = choice.finish_reason;
+  if ((calls && finish !== 'tool_calls') || (!calls && (finish !== 'stop' && finish !== 'length')) ||
+      (!calls && !content?.trim())) throw new Error('Invalid relay completion result');
+  const usage = response.usage == null ? {} : record(response.usage);
+  const count = (key: string) => {
+    const value = usage[key];
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1_000_000 ? value : 0;
+  };
+  const input = count('prompt_tokens');
+  const output = count('completion_tokens');
+  return {
+    model: safe(model),
+    choices: [{
+      index: 0, message: { role: 'assistant' as const, content, ...(calls && { tool_calls: calls }) },
+      finish_reason: calls ? 'tool_calls' as const : finish as 'stop' | 'length',
+    }],
+    usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output },
+  };
+}
+
+export async function readRelayJson(response: Response): Promise<unknown> {
+  if (!response.body || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Invalid relay JSON response');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  const parts: string[] = [];
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > maxRelayJsonBytes) throw new Error('Relay JSON exceeds size limit');
+      parts.push(decoder.decode(chunk.value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return JSON.parse(parts.join(''));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}

@@ -1,0 +1,103 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podpond-watchdog
+  namespace: podpond-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: podpond-watchdog
+  template:
+    metadata:
+      labels:
+        app: podpond-watchdog
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: watchdog
+          image: podpond-control-plane:0.1.0
+          command: ["/opt/venv/bin/uvicorn"]
+          args: ["app.watchdog:app", "--host", "0.0.0.0", "--port", "8002", "--no-proxy-headers"]
+          ports:
+            - name: health
+              containerPort: 8002
+          env:
+            - name: PODPOND_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-api
+                  key: PODPOND_DATABASE_URL
+            - name: PODPOND_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: podpond-api
+                  key: PODPOND_REDIS_URL
+            - name: PODPOND_SPILL_RETENTION_DAYS
+              value: "30"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: health
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 160Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podpond-watchdog-network
+  namespace: podpond-system
+spec:
+  podSelector:
+    matchLabels:
+      app: podpond-watchdog
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: podpond-redis
+      ports:
+        - protocol: TCP
+          port: 6379
