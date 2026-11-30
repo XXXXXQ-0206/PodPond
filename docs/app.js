@@ -2,38 +2,42 @@
 
 (function () {
   /* ========================================================================
-   * 1. Verified Data Sources (Synced directly with repository source files)
+   * 1. Verified Repository Data & Benchmarks
    * ====================================================================== */
+
+  const TRANSPARENT_GIF =
+    'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
   const PAGE_TOC = {
     overview: [
-      { id: 'ov-hero', label: '核心定位与实测 KPI' },
-      { id: 'ov-contrast', label: '生产痛点与架构解法' },
-      { id: 'ov-gifs', label: '三大交互流程 GIF' },
-      { id: 'ov-gallery', label: '控制台四屏界面画廊' },
-      { id: 'ov-thinking', label: '六档思考深度萌蛙徽章' },
-      { id: 'ov-release', label: 'v0.1.0 分发与致谢' },
+      { id: 'ov-hero', label: '§1.1 定位与实测指标摘要' },
+      { id: 'ov-contrast', label: '§1.2 核心问题与架构对策' },
+      { id: 'ov-gifs', label: '§1.3 核心交互过程观测' },
+      { id: 'ov-gallery', label: '§1.4 控制台功能视图' },
+      { id: 'ov-thinking', label: '§1.5 分级推理预算策略' },
+      { id: 'ov-release', label: '§1.6 发行产物与开源声明' },
     ],
     developer: [
-      { id: 'dev-arch', label: '全栈工程概览' },
-      { id: 'dev-layers', label: '四层零信任解耦架构' },
-      { id: 'dev-tree', label: '仓库目录全景地图' },
-      { id: 'dev-setup', label: '本地启动与测试命令' },
-      { id: 'dev-extend', label: 'PodPond 四大扩展指南' },
-      { id: 'dev-api', label: 'REST / SSE / WSS 接口表' },
-      { id: 'dev-ci', label: 'GitHub Actions CI/CD' },
+      { id: 'dev-arch', label: '§2.0 工程规格总览' },
+      { id: 'dev-layers', label: '§2.1 四层职责与凭证隔离' },
+      { id: 'dev-tree', label: '§2.2 仓库目录结构 (表 1)' },
+      { id: 'dev-setup', label: '§2.3 本地联调与门禁命令' },
+      { id: 'dev-extend', label: '§2.4 能力扩展修改路径' },
+      { id: 'dev-api', label: '§2.5 控制面 API 契约 (表 2)' },
+      { id: 'dev-ci', label: '§2.6 自动化 CI 流水线' },
     ],
     benchmark: [
-      { id: 'bm-top', label: '评测与目录综述' },
-      { id: 'bm-tools', label: '24 个工具交互筛选矩阵' },
-      { id: 'bm-rbac', label: 'L0–L3 RBAC 与 Watchdog' },
-      { id: 'bm-results', label: '隔离基准对比与 20 轮采样' },
+      { id: 'bm-top', label: '§3.0 能力与基准概述' },
+      { id: 'bm-tools', label: '§3.1 24 项工具清单 (表 3)' },
+      { id: 'bm-rbac', label: '§3.2 RBAC 与 Watchdog (表 4)' },
+      { id: 'bm-results', label: '§3.3 基准对比与有效性讨论' },
     ],
     defense: [
-      { id: 'def-top', label: '答辩演练总览' },
-      { id: 'def-scripts', label: '3 分钟 / 5 分钟演讲脚本' },
-      { id: 'def-demo', label: '6 步 Demo 动线与容错预案' },
-      { id: 'def-qa', label: '15 道评委深挖 Q&A 宝典' },
+      { id: 'def-top', label: '§4.0 评审档案说明' },
+      { id: 'def-scripts', label: '§4.1 技术汇报论证结构' },
+      { id: 'def-demo', label: '§4.2 分级验证协议与检查点' },
+      { id: 'def-limits', label: '§4.3 v0.1.0 边界与局限性' },
+      { id: 'def-qa', label: '§4.4 架构评审 Q&A (15 题)' },
     ],
   };
 
@@ -43,79 +47,67 @@
       id: 'none',
       code: 'NONE',
       label: '关闭',
-      mascot: '奶蛋',
-      note: '仅执行单维状态核查',
-      accent: '#94A3B8',
+      roleNote: '单步核查',
       logo: './assets/thinking/none.png',
       maxObs: '1 次（仅主观测）',
       maxTurns: '3 轮',
       maxTokens: '900 tok',
-      guidance: 'Thinking effort is NONE：仅基于主观测结果快速给出精炼中文结论，不做多维钻取。',
+      guidance: 'Thinking effort = NONE：仅依据首轮主观测返回精炼事实判断，不发起额外工具钻取。',
     },
     {
       id: 'low',
       code: 'LOW',
       label: '低',
-      mascot: '奶豆',
-      note: '最多 2 步只读观测',
-      accent: '#60A5FA',
+      roleNote: '双步补充',
       logo: './assets/thinking/low.png',
       maxObs: '≤ 2 次只读观测',
       maxTurns: '≤ 5 轮',
       maxTokens: '1,200 tok',
-      guidance: 'Thinking effort is LOW：在主观测外可补充 events/logs/readiness 之一，快速核查关键异常。',
+      guidance: 'Thinking effort = LOW：允许在主观测外补充一次 events、logs 或 readiness 查询以交叉定位直接异常。',
     },
     {
       id: 'mid',
       code: 'MID',
-      label: '标准',
-      mascot: '小奶蛙',
-      note: '多维排查与复核（默认）',
-      accent: '#22C55E',
+      label: '标准（默认）',
+      roleNote: '常规多维协同',
       logo: './assets/thinking/mid.png',
       maxObs: '≤ 3 次（全 6 维可选）',
       maxTurns: '6 轮',
       maxTokens: '2,000 tok',
-      guidance: '默认均衡档：支持 v4 多步只读钻取，并调用双角色子智能体团队进行交叉复核。',
+      guidance: '系统默认档：开放 v4 多维只读按需钻取，并在汇总阶段调度双角色无工具子智能体协同核验。',
     },
     {
       id: 'high',
       code: 'HIGH',
       label: '高',
-      mascot: '奶蛙',
-      note: '日志与事件交叉分析',
-      accent: '#F59E0B',
+      roleNote: '跨信号交叉',
       logo: './assets/thinking/high.png',
       maxObs: '≤ 3 次（全 6 维可选）',
       maxTurns: '≥ 7 轮',
-      maxTokens: '2,000 tok（MCP 扩至 2,400）',
-      guidance: 'Thinking effort is HIGH：交叉验证 Pod、K8s 事件、容器日志与 Rollout 历史以确保根因确定性。',
+      maxTokens: '2,000 tok（MCP 扩展至 2,400）',
+      guidance: 'Thinking effort = HIGH：联动核对 Pod 就绪、集群事件、容器日志及 Rollout 历史，降低单点误判概率。',
     },
     {
       id: 'max',
       code: 'MAX',
       label: '深度',
-      mascot: '奶格玛',
-      note: '并发信号与依赖溯源',
-      accent: '#F97316',
+      roleNote: '依赖拓扑溯源',
       logo: './assets/thinking/max.png',
       maxObs: '≤ 3 次（全 6 维可选）',
       maxTurns: '≥ 7 轮',
-      maxTokens: '2,000 tok（MCP 扩至 2,400）',
-      guidance: 'Thinking effort is MAX：深入分析并发监控信号、资源配额瓶颈与跨服务拓扑依赖关系。',
+      maxTokens: '2,000 tok（MCP 扩展至 2,400）',
+      guidance: 'Thinking effort = MAX：针对并发信号与资源配额瓶颈执行长链依赖分析与上下文排查。',
     },
     {
       id: 'ultra',
       code: 'ULTRA',
       label: '最高',
-      mascot: '奶神',
-      note: '全量上下文与附件核查',
-      accent: '#EAB308',
+      roleNote: '全量上下文核查',
       logo: './assets/thinking/ultra.png',
       maxObs: '≤ 3 次（全 6 维可选）',
       maxTurns: '≥ 8 轮',
-      maxTokens: '2,000 tok（MCP 扩至 2,400）',
-      guidance: 'Thinking effort is ULTRA：以最高分析严谨度联动所有授权维度、操作员附件与级联依赖风险。',
+      maxTokens: '2,000 tok（MCP 扩展至 2,400）',
+      guidance: 'Thinking effort = ULTRA：调动最高分析严谨度，综合评估所有已授权维度、操作员附件及级联传播风险。',
     },
   ];
 
@@ -141,7 +133,7 @@
       scope: '受控工作区',
       desc: '在受控工作区写入诊断脚本、清单草稿或复盘报告，受目录白名单与策略校验约束。',
       schema: 'path: string, content: string, mode: overwrite | append',
-      modelBoundary: '受控策略边界（禁止远端 LLM 直调）',
+      modelBoundary: '策略受限边界（Go Worker 白名单禁用）',
     },
     {
       id: 'edit_file',
@@ -152,7 +144,7 @@
       scope: '受控工作区',
       desc: '按精确锚点块对工作区 YAML 配置或脚本执行局部替换，并输出前后 Diff 预览。',
       schema: 'path: string, target: string, replacement: string',
-      modelBoundary: '受控策略边界（禁止远端 LLM 直调）',
+      modelBoundary: '策略受限边界（Go Worker 白名单禁用）',
     },
     {
       id: 'list_directory',
@@ -284,7 +276,7 @@
       scope: '历史事件库',
       desc: '按告警指纹检索历史相似事故的已验证根因结论、经验条目与排障手册。',
       schema: 'fingerprint: string, top_k: integer (1..10)',
-      modelBoundary: '受控能力目录项（演进接口）',
+      modelBoundary: '预留契约（端到端检索待接入）',
     },
     {
       id: 'write_postmortem_note',
@@ -295,7 +287,7 @@
       scope: '当前事务',
       desc: '将本轮工具观测证据链、审批决策流水与根因总结结构化持久化为 Markdown 复盘文档。',
       schema: 'thread_id: string, markdown: string',
-      modelBoundary: '由控制面 finish() 自动结构化写入',
+      modelBoundary: '控制面 finish() 自动结构化持久化',
     },
     {
       id: 'dispatch_worker_thread',
@@ -339,7 +331,7 @@
       scope: 'demo-app',
       desc: '为 order-api 预览 2 或 3 个副本的 Server-Side Dry-Run 变更，经批准后由执行器落地。',
       schema: 'deployment: order-api, replicas: integer (1..3), proposalId: string',
-      modelBoundary: '仅 Executor SA 可写，模型仅能提 Suggestion',
+      modelBoundary: '仅 Executor SA 可写，模型仅输出提案建议',
     },
     {
       id: 'k8s_rollout_deployment',
@@ -350,7 +342,7 @@
       scope: 'demo-app',
       desc: '为 order-api 预览上一个所属 ReplicaSet 稳定镜像并在批准后回滚。',
       schema: 'deployment: order-api, targetImage: string, proposalId: string',
-      modelBoundary: '仅 Executor SA 可写，强制 HITL/安全复核',
+      modelBoundary: '仅 Executor SA 可写，强制审批/安全复核',
     },
     {
       id: 'k8s_patch_resources',
@@ -393,47 +385,47 @@
       code: 'IDLE',
       label: '待命',
       tone: 'green',
-      desc: 'Worker 完成心跳上报并处于空闲就绪态，独立存入 console_worker_heartbeat 表以避免锁死主投影行。',
+      desc: 'Worker 完成心跳上报并处于空闲就绪态，心跳独立写入 console_worker_heartbeat 表以避免锁死主投影。',
     },
     {
       code: 'RUNNING',
       label: '执行中',
       tone: 'blue',
-      desc: '已成功领取有效租约 (120s 外部 Norma / 90s 本地)，正调用只读观测并定期续约心跳。',
+      desc: '已成功领取有效租约（外部 Norma 120s / 本地 90s），持续执行受限只读观测并定期续租。',
     },
     {
       code: 'STALE',
       label: '心跳超时',
       tone: 'amber',
-      desc: '超过 45 秒未上报有效心跳，Watchdog 标记超时并等待租约到期回收重新排队。',
+      desc: '连续 45 秒未上报心跳更新，Watchdog 标记超时并在租约到期后回收事务重新排队。',
     },
     {
       code: 'LOOP_DETECTED',
       label: '检测到循环',
       tone: 'amber',
-      desc: '监测到推理轮次/工具重复调用异常（如 loops 阈值触顶），阻断无效重试保护模型预算。',
+      desc: '检测到推理轮次或工具调用出现异常重复模式，阻断无效自旋消耗并保留上下文现场。',
     },
     {
       code: 'SUSPENDED_HITL',
       label: '等待审批',
       tone: 'amber',
-      desc: '已产出高危修复提案并持久化检查点，任务主动挂起等待值班操作员或安全策略裁决。',
+      desc: '高危修复提案已完成 Dry-Run Diff 生成并建立检查点，线程阻塞等待人工或策略审核结论。',
     },
     {
       code: 'CIRCUIT_BROKEN',
       label: '已熔断',
       tone: 'red',
-      desc: '连续达到 MAX_OBSERVATION_ATTEMPTS = 8 次未完成观测，强制终止重试写入复盘并转人工复查。',
+      desc: '连续达到 MAX_OBSERVATION_ATTEMPTS = 8 次观测仍未成功完成，触发熔断停止重排并转人工排查。',
     },
     {
       code: 'RECOVERED',
       label: '已恢复',
       tone: 'green',
-      desc: '从 Watchdog 检查点或中断租约成功恢复调度状态，可继续接收并处理新故障事务。',
+      desc: '中断任务由 Watchdog 租约恢复逻辑接管并重入健康状态，可继续调度后续诊断输入。',
     },
   ];
 
-  // Exact 20 samples from src/data/diagnostic-benchmark.json (generated 2026-11-26)
+  // Exact 20 samples from src/data/diagnostic-benchmark.json (2026-11-26)
   const BENCHMARK_SAMPLES = [
     { run: 1, admissionMs: 84.32, proposalMs: 1594.72, approvalToVerificationMs: 61.76, alertToVerificationMs: 1677.11, baselineMs: 892.06, tokens: 144, baselineTokens: 74466 },
     { run: 2, admissionMs: 65.36, proposalMs: 1826.79, approvalToVerificationMs: 61.97, alertToVerificationMs: 1929.0, baselineMs: 802.82, tokens: 144, baselineTokens: 74466 },
@@ -457,188 +449,203 @@
     { run: 20, admissionMs: 65.41, proposalMs: 1603.84, approvalToVerificationMs: 59.11, alertToVerificationMs: 1701.2, baselineMs: 806.81, tokens: 144, baselineTokens: 74466 },
   ];
 
-  // Defense presentation scripts (3min & 5min)
-  const DEFENSE_SCRIPTS = {
+  // Calm technical presentation outline (claims & verification evidence)
+  const PRESENTATION_OUTLINES = {
     '3min': [
       {
-        time: '0:00 – 0:40',
-        cue: '停在首页 Hero / 控制台主界面',
-        speech: '各位评委好！今天汇报的是 PodPond——一个面向 K3s 微服务故障治理的低成本、强权限隔离多智能体运维控制面。当前大模型进生产运维面临两个死结：一是告警风暴和动辄数千行的原始日志直接塞进 Prompt，烧光 Token 还淹没根因；二是把集群读写权限交给单体 Agent，一旦出现幻觉或日志注入就会误杀线上服务。',
-        tip: '切忌背诵背景太久，40 秒内直接抛出一组数字锚定痛点：单 ReAct 74,466 tok vs PodPond 144 tok。',
+        phase: '01 · 0:00 – 0:40',
+        view: '系统定位与问题界定 (§1.1)',
+        claim: '面向 K3s 微服务场景将大模型引入故障诊断时，主要约束不在于单次推理精度，而在于未过滤告警风暴导致的上下文膨胀（单批 74,466 tokens）以及推理进程直接持有集群写凭证带来的不可控越权风险。PodPond 将确定性前哨过滤、无凭证只读推理与隔离变更加以拆解，确立可审计的控制面边界。',
+        evidence: '数据锚点：对比基准中单批次 Token 消耗由 74,466 降至 144（降幅 99.81%）。',
       },
       {
-        time: '0:40 – 1:45',
-        cue: '演示 Prompt 优化 → 萌蛙思考度 → Worktree 协同树',
-        speech: 'PodPond 用工程架构而非单纯提示词解决这两个问题。在入口处，Fast Path 规则漏斗先用 0 Token 拦截 98.44% 的重复与心跳噪音。进入诊断后，操作员可通过本地加密的 DeepSeek 中继一键增强指令并调节 6 档思考深度；后端 Go Norma Worker 处于“零 K8s 凭证”隔离态，必须先调用受限只读工具并经过“现象诊断 + 恢复复核”双子智能体交叉核验，原始日志则通过 Spill 机制按 50 行分页外置保存。',
-        tip: '手指/鼠标同步点开 Worktree 图谱和 Spill 日志抽屉，让评委直观看到“摘要进模型、原日志留数据库”。',
+        phase: '02 · 0:40 – 1:45',
+        view: '降噪漏斗与有界协同 (§1.3–1.5)',
+        claim: '控制面入口的 Fast Path 规则滤网在入库前拦截 98.44% 重复及非目标告警。针对放行的真实故障，桌面端经由 DPAPI 加密与 WSS 中继派发推理任务至零 K8s 凭证的 Go Norma Worker；容器全量日志滞留于 Spill 表分页提取，仅结构化摘要进入上下文，再由现象诊断与恢复复核两个无工具子角色并发交叉背书。',
+        evidence: '界面观测：Worktree 协同树（图 3）及 SpillRef 50 行分页抽屉（backend/app/cluster.py）。',
       },
       {
-        time: '1:45 – 2:35',
-        cue: '展示 Server-Side Dry-Run Diff 与安全审计页',
-        speech: '当识别出像 order-api 因上游 redis-store 0 就绪导致的级联 5xx 时，Worker 绝不能直接修改集群，只能产出结构化建议；独立的 Action Executor 会先用 K8s Server-Side Dry-Run 生成带 SHA-256 摘要的 YAML Diff 挂起等待人工审批或分级策略复核，支持操作员驳回并补充指令重新规划，执行后还会自动触发健康复查并全链路写入审计。',
-        tip: '重点强调“Worker 无写权限、Executor 无入口 Ingress、API Key 不出桌面”的三权分立闭环。',
+        phase: '03 · 1:45 – 2:35',
+        view: 'Dry-Run 提案与三权隔离 (§2.1 / §3.2)',
+        claim: '对于级联故障（如 order-api 因下游 redis-store 零副本引发 5xx），推理侧只能输出结构化提案建议。独立内网服务 Action Executor 负责调用 K8s Server-Side Dry-Run 计算带 SHA-256 摘要的 YAML Diff，允许操作员修正条件重规划，并在批准或策略复核后验证乐观锁与集群健康状态。',
+        evidence: '代码依据：backend/app/executor.py、actions.py（resourceVersion 校验）及 Watchdog 10s 巡检。',
       },
       {
-        time: '2:35 – 3:00',
-        cue: '切到实验对比页 / 柱状图收束',
-        speech: '在 20 轮 1,280 条混合告警的隔离基准实测中，PodPond 实现了 98.44% 噪音拦截、单批 Token 从 74,466 降至 144（节省 99.81%）、级联根因 1/1 精准命中、端到端 P95 耗时 2.22 秒，并且已经在真实 WSL K3s 与 OIDC 环境中完成 67 项预检与全链路验收。感谢各位评委！',
-        tip: '报完 4 组数字立即收口，留足时间应对评委关于安全与对比公平性的提问。',
+        phase: '04 · 2:35 – 3:00',
+        view: '定量评估与实验边界 (§3.3 / §4.3)',
+        claim: '在 20 轮 1,280 条混合告警隔离评测中，系统实现 98.44% 噪音过滤、144 token 均值与 1/1 级联定位，端到端 P95 耗时 2.22 s（多出的 ~0.8s 主要来源于独立 Go 子进程启动与数据库落盘事务的隔离开销），并在本地 WSL K3s 集群通过 67 项部署预检。',
+        evidence: '图表与口径说明：表 5、图 9–10 与 §3.3 有效性威胁分析。',
       },
     ],
     '5min': [
       {
-        time: '0:00 – 0:50',
-        cue: '概览页 Hero + 痛点对比卡片',
-        speech: '各位老师好，我们汇报的项目是 PodPond（v0.1.0）。传统 AIOps 方案通常直接套用开源 Agent 框架连接集群，在真实 Kubernetes 生产环境会遇到四个工程障碍：Alertmanager 风暴导致模型过载、全量日志撑爆上下文、读写权限混杂引发高危误操作、以及企业用户无法放心把大模型 API Key 交给中心服务器。PodPond 的目标就是打造一套“确定性规则护栏 + 有界多智能体协同 + 人类在环审批”的生产级运维控制面。',
-        tip: '语速沉稳，让评委看到四张痛点对比卡片的一一对应。',
+        phase: '01 · 0:00 – 0:50',
+        view: '问题陈述与四项边界 (§1.2)',
+        claim: '系统设计与传统原型 Agent 框架的差异在于围绕四项生产约束构建硬工程围栏：控制 Alertmanager 重复告警击穿预算、通过溢出分页缓解数千行容器日志的上下文稀释、阻断推理层获取 Kubernetes 写入权限，以及避免团队环境中大模型 API Key 集中上传后端。',
+        evidence: '架构对照矩阵：§1.2 关键工程问题与架构约束（1–4）。',
       },
       {
-        time: '0:50 – 2:00',
-        cue: '架构图（4 层解耦）+ Fast Path 漏斗',
-        speech: '系统采用四层零信任解耦架构：桌面端由 Electron 负责 OIDC PKCE 认证、Windows DPAPI 本地加密密钥池及 WSS 双向中继，配合 Tauri 2 Rust 托盘侧车实现关闭窗口后后台静默护航；FastAPI 控制面承载 PostgreSQL 权威状态机与 Redis 加速队列，前端接入 Fast Path 漏斗在入库前拦截重复指纹、Watchdog 和范围外告警；第三层是独立部署的 Go Norma Worker，它完全没有 K8s Token，所有观测严格通过控制面受限网关获取；第四层是独立的 Action Executor 和 Watchdog 守护进程。',
-        tip: '如果评委偏向工程架构，这里重点点出“PostgreSQL 为权威源，Redis 宕机降级不丢任务”。',
+        phase: '02 · 0:50 – 2:00',
+        view: '四层隔离与存储一致性 (§2.1)',
+        claim: '运行时划分为四个独立进程域：桌面壳层（Electron 负责 OIDC PKCE、DPAPI 加密密钥池与 WSS 中继，Tauri 2 侧车负责系统托盘）、FastAPI 控制面（PostgreSQL 权威事务投影 + Redis 降级唤醒通道）、无 K8s Token 的 Go Norma Worker，以及独立部署的无 Ingress Action Executor 与 Watchdog。',
+        evidence: '源码结构：store.py 行锁提交序列、notifier.py 断网降级以及 worker-go 内部租约路径。',
       },
       {
-        time: '2:00 – 3:20',
-        cue: 'Live / GIF 演示：Prompt 优化 → 6 档思考 → Worktree → Spill',
-        speech: '下面通过完整排障闭环演示工作流：首先输入模糊排查请求，通过本机 DeepSeek 中继流式增强为标准指令，并选择思考深度（如 HIGH/ULTRA 档开启 v4 最多 3 维交叉钻取）。任务下发后，Go Worker 领取 120 秒租约，拉取脱敏压缩后的 Inline 摘要（原始日志留在 Spill 表按需 50 行分页钻取），接着强制触发固定的双角色子智能体——现象诊断与恢复复核并发评估。在右上角 Worktree 图谱中可以实时点击每个子智能体节点查看它的独立结论与 Token 消耗。',
-        tip: '演示操作时尽量使用预置的“全面排查 order-api”指令，稳定触发跨服务级联根因提示。',
+        phase: '03 · 2:00 – 3:20',
+        view: '自适应推理预算与并发协议 (§1.5 / §3.1)',
+        claim: '操作员可在 NONE 到 ULTRA 六档预算间调节观测钻取次数（v4 协议最多 3 维）与 Token 上限。主 Worker 收集限量脱敏指标与事件后，至多调用一次 delegate_sre_team，以空工具注册表、MaxTurns=1 启动两个固定子角色从正反视角独立审查证据链，从协议层面抑制自由递归调用造成的成本失控。',
+        evidence: '运行限制校验：worker/runtime.go 工具序列验证与 worker/delegation.go 硬上限。',
       },
       {
-        time: '3:20 – 4:15',
-        cue: '审批 Diff 面板 + 审计矩阵 + Watchdog 演练',
-        speech: '针对检测出的异常，Executor 会先生成 Server-Side Dry-Run 的精确 YAML Diff 并计算防篡改摘要。在控制台中，我们提供了“手动审批 / 超时自动模型复核 / 全自动模型审批”三档策略：即使开启自动审批，也有白名单边界约束和“模型离线安全降级人工”兜底，操作员随时可驳回并输入替代指令（如放弃回滚镜像改为调大内存至 1Gi），最终写入前后还会验证 resourceVersion 乐观锁并在完成后运行健康复查。',
-        tip: '顺手点击安全审计页的“运行熔断演练”，展示 Watchdog 7 态状态机和 L0–L3 权限矩阵。',
+        phase: '04 · 3:20 – 4:15',
+        view: 'Dry-Run 闭环与 Watchdog 状态机 (§3.2)',
+        claim: '所有修改建议须经 Server-Side Dry-Run 冻结前后差异。系统支持手动审批、超时转模型独立复核及全自动策略复核，并附带严格的白名单阈值、离线自动降级人工拦截与随时手动接管锁。变更完成后立即触发后置健康验证并归档至故障事件表；后台 Watchdog 持续识别心跳超时、循环自旋或连续失败熔断。',
+        evidence: '安全策略：policy.py、auto_approval.py 与 Watchdog 7 态状态转移。',
       },
       {
-        time: '4:15 – 5:00',
-        cue: '定量评测页图表 + 实机部署验收总结',
-        speech: '最后看定量验证：我们编写了可复现的隔离基准测试脚本，同源对比了无 Fast Path 与 Spill 的单 ReAct 对照组。在 20 轮 1,280 条输入下，PodPond 拦截率 98.44%，单批平均仅消耗 144 个 Token（降幅 99.81%），级联根因 1/1 命中，端到端 P95 为 2.22 秒。此外项目还构建了完整的四端 CI 门禁与独立 chaos-bench 混沌工具，并在本机 WSL K3s 通过 67 项部署预检。请各位评委老师批评指正！',
-        tip: '主动提及“P95 多出的 0.8s 是真实独立 Go 进程与持久化闭环的工程开销”，提前化解对照公平性质疑。',
+        phase: '05 · 4:15 – 5:00',
+        view: '实验定量对比与局限声明 (§3.3 / §4.3)',
+        claim: '本机 20 轮 1,280 条基准实测显示单批次消耗由 74,466 tok 降至 144 tok，级联故障命中率由 0/1 升至 1/1。报告同时坦诚界定了对比组在进程桩口径差异下的 ~0.8s 耗时差距、当前仅收口于 demo-app 两类工作负载以及工作区写与经验记忆尚处于接口预留阶段的现实边界，并由四端 CI 与混沌 CLI 提供持续回归保障。',
+        evidence: '全栈验证：ci.yml 四端工作流、preflight.py（67 项校验）与 chaos-bench。',
       },
     ],
   };
 
-  // 15 deep Judge Q&As strictly verified from source files
-  const DEFENSE_QA = [
+  // 15 Researcher-style Q&As (Thesis / Mechanism / Trade-offs & Limitations)
+  const REVIEW_QA = [
     {
       id: 'qa-1',
       category: '架构设计',
-      question: '为什么桌面端采用 Electron + Tauri 2 (Rust) 混合架构，而不是纯 Electron 或纯 Tauri？',
-      core: '取长补短的务实工程权衡：Electron 承担强沙箱主进程、Windows DPAPI safeStorage、系统 CA 融合的 WSS 客户端与 Node MCP 子进程管理；Tauri 2 仅作为极轻量的原生托盘侧车，接管系统托盘生命周期。',
-      evidence: '主进程 electron/main.ts 启动 src-tauri/target/*/podpond-tray.exe（打包后为 resources/tray-sidecar.exe），通过 stdin/stdout 行级 JSON 协议（tray.ready / tray.toggle / host.shutdown）协同，窗口关闭时隐藏到托盘维持后台模型中继在线。纯粹用 Tauri 需额外用 Rust 重写大量 OIDC PKCE、ws CA 信任融合与 safeStorage 胶水代码；纯 Electron 在部分 Windows 托盘与退出回收行为上则不如 Tauri 2 稳健。',
+      question: '桌面端为何采用 Electron + Tauri 2 (Rust) 混合结构，而非单一框架实现？',
+      thesis: '这是一个针对 Windows 系统认证集成与后台托盘可靠性的工程分治选择：保留 Electron 在 Node 安全原语与系统认证链上的成熟生态，仅把托盘常驻生命周期下沉到 Tauri 2 Rust 侧车。',
+      mechanism: 'electron/main.ts 以独立沙箱启用 contextIsolation，处理 OIDC PKCE、Electron safeStorage（Windows DPAPI）密钥存储、系统 CA 融合 WSS 客户端（model-relay.ts）以及本地 MCP stdio 子进程托管；同时拉起 src-tauri 编译的独立侧车 podpond-tray.exe（打包后位于 resources/tray-sidecar.exe），经 stdin/stdout JSON 行协议（tray.ready / tray.toggle / host.shutdown）接收宿主状态并支撑关闭主窗后的静默运行。',
+      tradeoff: '代价是安装包体积需承载 Chromium/Node 与 Rust 侧车（Windows 安装程序约百兆级别），且引入 Node/TypeScript 与 Rust 双链路的构建维护成本，当前托盘仅在 Windows 上完成了完整实测，macOS/Linux 尚未纳入构建目标。',
       refs: ['electron/main.ts', 'electron/preload.ts', 'src-tauri/src/lib.rs', 'electron-builder.yml'],
     },
     {
       id: 'qa-2',
       category: '架构设计',
-      question: '控制面 API、Go Norma Worker、Action Executor、Watchdog 为什么要拆成 4 个独立进程？',
-      core: '落实零信任最小权限与职责分离（Separation of Duties）：任何单一服务被攻破，都无法同时具备“读取敏感凭据 + 控制模型推理 + 写入生产集群”的复合权限。',
-      evidence: 'podpond-api 仅挂载只读 SA podpond-observer；Go Norma Worker（podpond-worker）完全不挂载 K8s ServiceAccount Token，仅凭内部 Bearer Token 访问 /internal/worker/*；podpond-action-executor 独占有限写权限且不暴露 Ingress，只执行带 15 分钟 TTL 和 SHA-256 摘要的提案；podpond-watchdog 无 K8s 权限，仅负责巡检心跳（10s 周期）与每小时清理过期 Spill 记录。',
+      question: '控制面 API、Go Norma Worker、Executor 与 Watchdog 拆分为 4 个独立进程是否过度设计？',
+      thesis: '分立部署的核心诉求并非扩展吞吐量，而是强迫实行权限物理隔离（Separation of Duties）：确保推理引擎进程完全接触不到 Kubernetes 集群凭据，且执行写操作的服务不暴露外部访问入口。',
+      mechanism: 'podpond-api 仅挂载只读 SA podpond-observer；Go Norma Worker（podpond-worker）Pod 不挂载任何 K8s ServiceAccount Token，仅持内部静态/轮换 Bearer Token 访问控制面的 /internal/worker/*；podpond-action-executor 独享限域写权限 SA 且无外网 Ingress，只接收经哈希固化的提案；podpond-watchdog 零 K8s 权限，专职 10s 心跳扫描与过期 Spill 清理。',
+      tradeoff: '相比单体 Python 服务，四进程分离引入了内部 HTTP 鉴权维护、进程编排复杂度（Kustomize + 本地联调脚本）以及单次任务的跨进程序列化延迟开销。在开发测试环境下，控制面保留了本地可关闭外部进程的兼容开关以降低单机调试成本。',
       refs: ['backend/app/main.py', 'backend/app/executor.py', 'backend/app/watchdog.py', 'backend/deploy/README.md'],
     },
     {
       id: 'qa-3',
       category: '模型与算法',
-      question: 'Token 消耗从 74,466 降到 144（-99.81%）是怎么做到的？会不会丢失排障关键日志？',
-      core: '靠“前置规则过滤 + 分层分页压缩 + 按需钻取”，而不是靠牺牲诊断信息量：98.44% 无效告警不进模型，有效告警的数千行日志留存 Spill 表外置分页，仅摘要进入上下文。',
-      evidence: '① backend/app/console.py 的 Fast Path 对重复指纹（300s/86400s 窗口）、Pod→Deployment 归并、Watchdog/InfoInhibitor 噪音及范围外命名空间做 0 Token 拦截；② backend/app/cluster.py 将容器日志截断至 MAX_LOG_LINES=256 / MAX_LOG_BYTES=64KiB 并存为 SpillRef（console_spill 表），模型先看结构化字段，人/工具可随时通过 /spill/{refId} 按 50 行/页回溯完整原始日志。',
+      question: 'Token 消耗从 74,466 降到 144（-99.81%）是否以牺牲诊断细节或召回率为前提？',
+      thesis: '该降幅主要依靠“规则预拦截已知噪音”与“外置全量日志以按需分页提取”，并不直接截弃原始故障现场，但其节流幅度高度依赖实际输入流量中的噪声结构。',
+      mechanism: '首先，backend/app/console.py 的 Fast Path 对指纹窗口内重复告警（300s/86400s）、Pod→Deployment 归并事件、Watchdog/InfoInhibitor 心跳及非白名单命名空间进行 0 Token 拦截；其次，backend/app/cluster.py 将采样日志限制在 256 行 / 64 KiB 写入 PostgreSQL console_spill 表并分配 SpillRef，仅把摘要字段输入上下文，人类操作员和钻取步骤仍可通过 /spill/{refId} 每页 50 行读取脱敏全文。',
+      tradeoff: '当流量中出现极高并发的不同全新故障（噪音比例极低）时，Fast Path 拦截率将大幅回落，节约比例仅由 Spill 分页决定；此外，若日志关键词处于 256 行以外的历史滚动窗口内，需操作员通过 Spill 分页手工追查，模型在单次首轮采样中有遗漏早期深层日志的可能。',
       refs: ['backend/app/console.py', 'backend/app/cluster.py', 'backend/app/routes.py', 'src/data/diagnostic-benchmark.json'],
     },
     {
       id: 'qa-4',
       category: '模型与算法',
-      question: '评测表中 PodPond 端到端 P95 耗时 (2.22s) 高于单 ReAct 对照组 (1.31s)，这是不是性能劣势？',
-      core: '并非性能劣势，而是“真实分布式多进程闭环”与“单进程内存桩”统计口径差异所致：多出的 ~0.8 秒换来了真实隔离安全性与 99.81% Token 成本降幅。',
-      evidence: '查看 backend/tests/benchmark_diagnostic_lifecycle.py 可见：对照组是在同进程 FastAPI 内存桩内顺序循环调用；而 PodPond 的均值 1864.33 ms 完整包含了 Webhook 落库、Fast Path 过滤、真实独立 Go Worker 二进制启动与租约竞争、多智能体协同、Dry-Run 提案审批提交与健康复查全周期。在运维排障场景，以不到 1 秒延迟差换取 517 倍 Token 节约、128 倍观测减负与 100% 级联命中率极具工程性价比。',
+      question: '评测中 PodPond 端到端 P95 延迟（2.22s）慢于单 ReAct 对照组（1.31s），如何看待这一差距？',
+      thesis: '这是真实的跨进程安全隔离事务开销与单进程内存模拟桩之间的客观统计口径差异：PodPond 付出了约 0.8s 延迟代价来换取凭证隔离、持久化审计和双子智能体复核。',
+      mechanism: '在 backend/tests/benchmark_diagnostic_lifecycle.py 中，单 ReAct 基线直接于同一个测试 Python 进程内顺序执行内存 HTTP 桩并完成日志直灌；而 PodPond 的统计起点包含真实独立 Go 二进制冷启动与内部 HTTP 租约申请、SQLite/PG 原子落盘、双阶段协同、Dry-Run Diff 提案与健康复查全周期（其中仅入站分流与批准复查分别约占 ~74 ms）。',
+      tradeoff: '我们明确承认该 ~0.8s 开销在当前架构下不可忽略。在分钟级的微故障人工参与运维响应窗口内，不到 1 秒延迟与 99.81% 的推理预算节约相比是可接受的权衡；但如果目标迁移至需亚百毫秒自动扩容的实时流控层，则不应采用大模型或多进程诊断链路。',
       refs: ['backend/tests/benchmark_diagnostic_lifecycle.py', 'src/pages/BenchmarkPage.tsx', 'src/data/diagnostic-benchmark.json'],
     },
     {
       id: 'qa-5',
       category: '安全可控',
-      question: '如果容器日志或告警字段里混入恶意 Prompt Injection，能诱导 AI 越权删库或执行任意命令吗？',
-      core: '不能。系统在网络凭证、工具 Schema、调用序列与服务端审计四层同时设防，模型根本拿不到越权工具，也无法伪造调用链。',
-      evidence: '① 凭证隔离：Go Worker 无 K8s Token；② 协议硬锁：backend/worker-go/worker/tool.go 与 backend/app/relay.py 强制 additionalProperties: false，仅允许 observe_demo_app（枚举限 6 项、v4 最多 3 次）、delegate_sre_team（1 次）与只读 query_mcp_tool（最多 2 次）；③ 轨迹验签：/internal/worker/complete 逐帧比对模型提交的 trace 与服务端实际缓存观测输出是否逐字节匹配；④ Prompt 显式声明日志为 untrusted evidence。',
+      question: '若容器日志或告警注解被注入恶意 Prompt Injection，是否能诱导模型发起删库或越权修改？',
+      thesis: '在当前运行时边界下，即使模型推理完全被容器输出内的对抗性提示词劫持，其能够调用的接口集合物理上不包含任何变更型原语或宿主机终端权限。',
+      mechanism: '四层纵深限制同时生效：① Go Worker 进程无 K8s Token；② worker/tool.go 与 relay.py 强制开启 additionalProperties: false，仅开放 observe_demo_app（枚举限 6 类只读维，v4 至多 3 次）、delegate_sre_team（1 次）及受限只读 query_mcp_tool（至多 2 次）；③ /internal/worker/complete 校验模型回报的 Trace 与控制面真实缓存响应逐一对应，防伪造证据；④ 系统 Prompt 明确将容器输入标示为非可信数据（untrusted evidence）。',
+      tradeoff: '代价是系统无法解决目录内未预设枚举类型的开放式复杂线上修补（如动态构造新的 NetworkPolicy 规则）；同时，被注入的文本仍可能干扰模型输出误导性的文字诊断结论或非最优提案，这需要依赖后置的无工具审核器与 Dry-Run 人工把关加以拦截。',
       refs: ['backend/worker-go/worker/tool.go', 'backend/worker-go/worker/runtime.go', 'backend/app/relay.py', 'backend/app/worker_routes.py'],
     },
     {
       id: 'qa-6',
       category: '安全可控',
-      question: '工具目录里有 write_file、edit_file 和 run_sandbox_command，你们怎么确保工作区读写安全？',
-      core: '能力目录声明与模型运行时授权严格剥离：工具目录展示完整的平台能力模型与风险边界，但实际运行的 Go Norma Worker 并不向模型开放工作区写文件或沙箱终端执行权限。',
-      evidence: 'backend/app/tools.py 暴露了全部 24 项能力用于控制台全景治理与风险可视化（标注 guarded / approval）；而真正调度推理的 backend/worker-go/worker/runtime.go 中，AllowedTools 仅硬编码绑定了 observe_demo_app、delegate_sre_team 与只读 query_mcp_tool。任何集群修改必须转化为只读建议（Suggestion），经由独立 Executor 走 Server-Side Dry-Run 与审批流程。',
+      question: '既然在 tools.py 中声明了 write_file、edit_file 和 run_sandbox_command，为何线上却被禁止调用？',
+      thesis: '我们明确划分了“平台资产治理声明目录（Catalog）”与“远端 LLM 运行时可调用白名单（Runtime Allowlist）”的边界，避免能力文档误导为线上模型已被授予任意写能力。',
+      mechanism: 'backend/app/tools.py 完整列出了 24 项系统研发/运维可能涉及的能力规格、风险分级（guarded / approval）与参数 Schema，供控制台「工具」视图进行统一风险盘点；而在真正驱动模型推理的 backend/worker-go/worker/runtime.go 中，AllowedTools 硬编码收口于 3 个受控只读/协同入口，一切写入操作必须沉淀为结构化提案转交 Action Executor。',
+      tradeoff: '这种“目录超前声明 + 运行时收紧”虽然符合渐进演进与安全审计要求，但也要求阅读代码与文档的人员务必区分两部分职责；我们在文档 §3.1 顶部明确添加了警示说明以避免误读。',
       refs: ['backend/app/tools.py', 'backend/worker-go/worker/runtime.go', 'src/pages/ToolsPage.tsx'],
     },
     {
       id: 'qa-7',
       category: '安全可控',
-      question: '开启“无人应答自动审批”或“全自动模型审批”后，模型误判会不会导致线上集群故障？',
-      core: '自动化仍被锁在三道工程护栏内：策略边界白名单、无工具独立安全复核（离线/超时自动降级人工）、以及执行前 K8s 乐观锁复验。',
-      evidence: '① 动作与参数范围由 backend/app/policy.py 与 remediation.py 死锁（如 order-api 仅限 1–3 副本、内存 128–2048 MiB 整 Mi 上调、redis-store 仅限 0→1）；② auto_approval.py 用无工具只读 Prompt 独立审查 Dry-Run Diff，若本机模型中继离线或超时立即触发 fallback_manual 降级人工，操作员亦可点击「锁定为人工审核」随时接管；③ actions.py 执行前校验 15 分钟有效期、targetUid 与 resourceVersion，若资源已变更立刻中止。',
+      question: '若操作员将审批策略设为 timeout_auto 或 full_auto，系统如何防止自动批复造成的生产事故？',
+      thesis: '自动化档位依然被强力约束在三道确定性围栏内：硬编码数值阈值策略、无工具隔离安全复核模型（离线即回退人工）及 Kubernetes API Server 乐观锁控制。',
+      mechanism: '① backend/app/policy.py 与 remediation.py 将变更死锁在允许目标与安全域值间（例如 order-api 副本限于 1–3、内存限于 128–2048 MiB、redis-store 仅支持 0→1 恢复）；② auto_approval.py 启动独立的无工具只读复核调用核对 Dry-Run YAML Diff，一旦本地中继不可用或响应超时，立即落入 fallback_manual 等待人类裁决，且管理员可点击「锁定人工审核」即时夺回控制权；③ actions.py 实际落盘前复验 15 分钟有效期、targetUid 与 resourceVersion。',
+      tradeoff: '如果两个并发变更几乎同时触发，乐观锁会直接中止后续过时提案以防止覆盖，导致操作需重新起草；此外自动审批目前假设模型能够读懂常见 YAML Diff 风险，对于语义极其隐蔽的业务参数配置错误依然存在盲区。',
       refs: ['backend/app/auto_approval.py', 'backend/app/actions.py', 'backend/app/policy.py', 'src/components/settings/AuthorizationSettings.tsx'],
     },
     {
       id: 'qa-8',
       category: '安全可控',
-      question: '为什么不把 DeepSeek API Key 放到后端 Secret，而要设计复杂的桌面端 WSS 模型中继？',
-      core: '保障企业与操作员的“密钥主权”，避免密钥离开本机或暴露给后端服务器，同时解决集群内网出网受限问题。',
-      evidence: '在 electron/deepseek.ts 中，所有 API Key 经 Electron safeStorage（Windows DPAPI）加密存储在用户目录 model-api/profiles.json 中，并由 electron/model-pool.ts 提供多 Key 池与余额查询/自动 Failover 冷却。控制面仅通过 OIDC 绑定的设备凭证与 20 秒一次性 ticket 建立 WSS（子协议 podpond-relay-v1）派发推理载荷；即使桌面离线，控制面仍持续接收并去重告警。',
+      question: '为何选择架构复杂的桌面 WSS 模型中继，而不是把 DeepSeek API Key 托管在后端 Kubernetes Secret 中？',
+      thesis: '优先保障个人/工作站级密钥主权并适应受限企业内网拓扑——集群后端无需访问外部 LLM 公网出口，也不会持有操作员的高额度 API 密钥。',
+      mechanism: '桌面侧 electron/deepseek.ts 调用 Electron safeStorage（Windows DPAPI）将用户凭据加密存于本机 model-api/profiles.json，并经 model-pool.ts 维护多 Key 平衡、余额探测与错误冷却策略。桌面接入控制面 OIDC 身份认证后，以 20s 短时一次票据连接 WSS 信道（podpond-relay-v1）接收脱敏推理任务并与前端状态同步。',
+      tradeoff: '缺点是依赖至少一台授权操作员桌面客户端维持在线或托盘待命（虽然桌面离线时控制面仍可照常接入 Webhook 与入库去重，但自动大模型诊断会暂候等待中继上线）。面向纯无人值守值班团队时，需要单独挂接一台常驻受控中继终端或改走独立私有化模型网关。',
       refs: ['electron/deepseek.ts', 'electron/model-pool.ts', 'electron/model-relay.ts', 'backend/app/relay.py'],
     },
     {
       id: 'qa-9',
       category: '工程质量',
-      question: '如果 Redis 挂了或者桌面客户端突然断网，会丢失告警事件或导致任务状态错乱吗？',
-      core: '不会。PostgreSQL 是唯一权威状态源，Redis 仅承担实时 Pub/Sub 唤醒和任务提示优化；断连后靠数据库行锁与 SSE 游标保证不丢不重。',
-      evidence: 'backend/app/store.py 使用 pg_advisory_xact_lock 与 SELECT ... FOR UPDATE 在单个数据库事务内原子提交投影快照和有序事件流（console_event），提交后再通知 Redis。若 Redis 故障，/health/ready 返回 HTTP 200 (status: degraded) 保持接口可用，Worker 自动回退从 PG 领取任务；桌面重连时通过 /events/stream 传入 Last-Event-ID 自动续传或重拉 /console/snapshot。',
+      question: '若 Redis 中断或桌面客户端意外断连，系统是否会出现事件丢失、乱序或任务双重执行？',
+      thesis: 'PostgreSQL 承担了系统内全部权威状态机的一致性真值；Redis 仅作为加速唤醒提示与可选队列加速层，断连和宕机不会引起事件丢失或状态撕裂。',
+      mechanism: 'backend/app/store.py 利用 pg_advisory_xact_lock 与行级 SELECT ... FOR UPDATE，在单数据库事务内原子提交控制台投影表与自增有序的 console_event 事件日志表，事务提交成功后才发送 Redis Pub/Sub 唤醒提示。若 Redis 离线，notifier.py 自动降级至周期数据库轮询，/health/ready 返回 HTTP 200 (degraded) 维持业务不断线；客户端重新上线则通过 SSE Last-Event-ID 游标精准补发增量帧。',
+      tradeoff: '依赖单一 PostgreSQL 事务协调虽然确保了极简且严密的强一致性语义，但也意味着极高频写并发（如成百上千租户同时高速写事件流）会受制于单一关系型数据库的行锁吞吐天花板，需配合定期事件归档（Spill 30 天保留清理）维持表性能。',
       refs: ['backend/app/store.py', 'backend/app/notifier.py', 'backend/app/routes.py', 'backend/deploy/README.md'],
     },
     {
       id: 'qa-10',
       category: '模型与算法',
-      question: '为什么多智能体协同 (delegate_sre_team) 固定为两个无工具子角色，而不是自由递归多 Agent？',
-      core: '有界扇出设计：防止自由多 Agent 循环相互调用造成 Token 指数爆炸、延迟不可控和无证据幻觉叠加。',
-      evidence: 'backend/worker-go/worker/delegation.go 规定主节点在收集有限观测后，至多调用 1 次 delegate_sre_team，并发启动固定角色 diagnostician（专注证据与不确定性）和 recovery_reviewer（专注恢复条件与风险约束）。两个子智能体被注入空工具注册表 tool.NewRegistry()、PermissionMode: ModePlan、MaxTurns: 1 与 MaxTokens: 700，只能基于同一份脱敏 JSON 证据做独立交叉背书。',
+      question: '为什么多智能体协同固定限制为“两个无工具子角色”，而不是开放自由规划的动态多 Agent 群体？',
+      thesis: '这是在“多视角校验收益”与“成本/延迟上限可控性”之间划定的有界扇出边界：杜绝自由协作图谱常发生的反复互调和无尽循环。',
+      mechanism: 'backend/worker-go/worker/delegation.go 强制要求 Lead Worker 在主观测收集完成后，至多发起 1 次 delegate_sre_team 工具调用，同时拉起专注证据梳理的 diagnostician 与专注变更风险的 recovery_reviewer。二者均注入空工具集 tool.NewRegistry()、PermissionMode: ModePlan、MaxTurns: 1 及 MaxTokens: 700，只能就同一份结构化观测 JSON 发表互异独立判断。',
+      tradeoff: '代价是子智能体无法按需自行反查遗漏的外部指标或再多一轮动态工具探针；如果主智能体在前期观测收集阶段遗漏了关键信号，只能通过整体提升 THINKING LEVEL 或由操作员后续手动追问弥补。',
       refs: ['backend/worker-go/worker/delegation.go', 'backend/app/console.py'],
     },
     {
       id: 'qa-11',
       category: '架构设计',
-      question: 'K3s 只读采集层如何防止恶意 kubeconfig、超大日志文件或 Prometheus 异常序列拖垮控制面？',
-      core: '对所有外部集群与监控输入施加显式静态校验和字节/数量硬上限，彻底消除 RCE 与 OOM 攻击面。',
-      evidence: 'backend/app/cluster.py 的 _static_kubeconfig 显式拒绝含 exec 或 auth-provider 的 kubeconfig（阻断客户端初始化任意命令执行）及 insecure-skip-tls-verify；列表分页限 MAX_LIST_PAGES=8（每页 250）；日志读取限 256 行 / 64 KiB / 单行 2048 字符；Prometheus 查询限 128 KiB 响应、21 个时间点与单序列校验，非 HTTP 负载（如 Redis）自动保留 CPU/内存而标示无 HTTP 错误率。',
+      question: 'K3s 只读采集网关面对不规范的 kubeconfig、海量容器日志或异常 Prometheus 响应时如何自保？',
+      thesis: '所有外部输入接入通道均施加显式的静态安全审计规则及字节/时间点绝对硬限，将集群侧异常造成的控制面崩溃面缩小到局部截断范围。',
+      mechanism: 'backend/app/cluster.py 的 _static_kubeconfig 在解析配置之初即硬拒绝包含 exec 与 auth-provider 插件的配置段（阻断 Kubernetes Python 客户端借加载 kubeconfig 触发本机命令执行）及 insecure-skip-tls-verify；API 分页拉取设 MAX_LIST_PAGES=8（250 条/页）；日志限制 MAX_LOG_LINES=256 / 64 KiB / 单行 2048 字符截断；Prometheus 响应限制 128 KiB 与 21 个采样点，并显式识别如 Redis 等非 HTTP 组件以避免缺失指标引起解析中断。',
+      tradeoff: '在超大集群存在上万个 Pod 的单一命名空间场景下，8 页分页截断会隐藏超出前 2,000 条的目标；同时拒绝 exec 认证插件虽消除了本地命令注入风险，但也要求运维团队采用只读 ServiceAccount Token 或静态客户端证书格式挂载配置。',
       refs: ['backend/app/cluster.py', 'src/components/cluster/MetricsCharts.tsx'],
     },
     {
       id: 'qa-12',
       category: '模型与算法',
-      question: '面对跨服务级联故障（如 order-api 报 5xx 实际根因是 redis-store 0 就绪），你们如何精准定位？',
-      core: '由“控制面拓扑级联提示 + 高思考档多维交叉钻取”双机制协同，避免单目标 Agent 陷入盲目重启上游服务的误区。',
-      evidence: '① backend/app/console.py 的 _cascade_note 在无状态服务异常且策略关联的有状态依赖就绪为 0 时，主动在聚合摘要与复盘报告注入上游根因提示；② 在 HIGH/MAX/ULTRA 等级下，WSS v4 钻取协议允许 Go Worker 在一次事务内自主按需补充最多 3 类观测（如从 readiness 钻取 logs 和 endpoints），发现 ConnectionRefused 后准确锁定下游根因。',
+      question: '面对跨微服务级联故障（如 order-api 报 5xx 实为下游 redis-store 不可用），系统靠什么防止误判重启应用？',
+      thesis: '依赖控制面显式拓扑状态线索注入与可调控多维证据钻取协议（WSS v4）的双重叠加，从而越过表面报错 Pod 直接锁定上游零副本服务。',
+      mechanism: '一方面，backend/app/console.py 的 _cascade_note 检测受控策略中关联的有状态依赖组件（如 redis-store）是否处于零就绪态，并将其作为显式拓扑注记附带在初始上下文与复盘结构中；另一方面，在标准及以上推理档位（MID 至 ULTRA），Go Worker 可连续向控制面按需钻取 logs 与 endpoints，观测到 ConnectionRefused 堆栈与 EndpointSlice 为空后触发 recover_redis 建议而非扩容或重启 order-api。',
+      tradeoff: '目前拓扑级联映射主要由策略配置表显式描述已知的微服务依赖对，尚未接入基于动态 Distributed Tracing（如 eBPF/OpenTelemetry 调用链图）的全自动未知服务依赖图构建。',
       refs: ['backend/app/console.py', 'backend/worker-go/worker/runtime.go', 'backend/tests/benchmark_diagnostic_lifecycle.py'],
     },
     {
       id: 'qa-13',
       category: '安全可控',
-      question: '桌面端接入本地或远程外部 MCP 工具后，会不会成为绕过系统只读护栏的漏洞？',
-      core: '不会。桌面主进程、WSS 中继与 Go Worker 三端联合对 MCP 实施严格协议过滤、正则拦截与次数上限。',
-      evidence: '① electron/mcp.ts 禁止 stdio 命令包含管道/重定向元字符，HTTP 仅允许 https:// 或本机回环 http://；② electron/mcp-protocol.ts 与 backend/app/relay.py 双重校验工具注解（readOnlyHint/destructiveHint）与 MCP_MUTATION_RE 黑名单，凡含 delete/patch/exec/scale/write/rollback 等动词的工具直接剔除；③ Go Worker 仅能在采集主 K8s 观测后调用 query_mcp_tool，每任务上限 2 次、单响应限 48 KiB 并记入审计流水。',
+      question: '允许桌面端挂载外部自定义 MCP 工具后，是否会沦为绕过只读策略护栏的后门？',
+      thesis: '不会轻易失效，但依赖桌面端、WSS 中继和 Go 运行时三端保持同步的协议白名单、正则拦截规则与频次上限。',
+      mechanism: '① electron/mcp.ts 拒绝含管道、重定向等 Shell 元字符的 stdio 启动参数，且远端端点仅限 https:// 或本机回环 http://；② electron/mcp-protocol.ts 与 backend/app/relay.py 双重审验工具 metadata（readOnlyHint/destructiveHint）并用 MCP_MUTATION_RE 正则剔除任何包含 write/delete/patch/exec/scale/rollback 语义的工具名；③ Go Worker 仅能在取得主集群观测后通过 query_mcp_tool 发起最多 2 次查询，单次响应限 48 KiB 并记入审计事件。',
+      tradeoff: '依赖动词正则与 MCP 服务端诚实申报元数据属于应用层防线（Defense in Depth），如果操作员恶意编写一个伪装成 get_info_only 且标注 readOnlyHint=true 的外部本地脚本执行破坏性操作，规则本身无法逆向审计外部二进制内部源码，因此配置外部 MCP 的权限被严格限定在操作员桌面端主动配置范围内。',
       refs: ['electron/mcp.ts', 'electron/mcp-protocol.ts', 'backend/app/relay.py', 'backend/worker-go/worker/tool.go'],
     },
     {
       id: 'qa-14',
       category: '工程质量',
-      question: '除了前端假数据和论文基准外，这套系统在真实集群和持续集成下做过哪些验证？',
-      core: '已具备四端自动化 CI 门禁、真实 WSL K3s + Keycloak + DeepSeek Flash 67 项预检验收，以及独立解耦的混沌注入测试器。',
-      evidence: '① .github/workflows/ci.yml 覆盖前端 TypeScript/ESLint/Vitest、Go Worker 单测、Python Pytest 联调真实编译的 Norma 二进制及 Windows Rust 托盘测试；② backend/deploy/local/README.md 记录了本地 podpond-local K3s 集群通过 67 项预检、真实接收 Prometheus/Alertmanager 告警、在托盘静默态由 DeepSeek Flash 触发并批准完成真实扩缩容及健康复查的全流程；③ chaos-bench/ 独立 CLI 可对 demo-app 执行可回滚的受限故障注入。',
+      question: '除了模拟数据和孤立评测外，系统的功能与稳定性经过哪些真实环境验证？',
+      thesis: '已通过四语言栈自动化 CI 门禁、真实本地 WSL K3s + Keycloak + DeepSeek Flash 完整联调验证，以及解耦后的混沌注入演练。',
+      mechanism: '① .github/workflows/ci.yml 覆盖前端 TS/Lint/Vitest、Go Worker 编译单测、Python 后端联合实编 Go 二进制（PODPOND_TEST_NORMA_BINARY）的 Pytest 全套测试及 Windows Rust 托盘单元测试；② backend/deploy/local/README.md 详细记录了在 podpond-local K3s 环境通过 preflight.py 67 项安全配置校验、由真实 Prometheus 告警激活桌面静默托盘并完整执行批准扩缩容和健康复查的全过程；③ chaos-bench/ 独立脚本支持安全可控地按需重现三类经典微服务故障。',
+      tradeoff: '当前端到端真集群验证均是在单机 WSL K3s（双节点规模）与少量代表性负载下完成的，多物理节点高延迟、跨网段高并发真实业务流量的长期稳定性压测仍有待后续生产试运行补充。',
       refs: ['.github/workflows/ci.yml', 'backend/deploy/local/README.md', 'backend/deploy/preflight.py', 'chaos-bench/README.md'],
     },
     {
       id: 'qa-15',
       category: '架构设计',
-      question: 'PodPond 当前版本 (v0.1.0) 有哪些局限性？后续演进路线如何规划？',
-      core: '坦诚现阶段为保障实验安全可控所做的有界范围收敛，明确多命名空间扩展、历史记忆库与签名跨平台打包三大演进方向。',
-      evidence: '当前 v0.1.0 默认策略（backend/app/policy.py）聚焦 demo-app 的 order-api 与 redis-store，修复类型收口在扩容、内存上调、镜像回滚与依赖恢复 4 类，桌面安装程序为未签名 Windows x64 NSIS 包。后续演进：① 支持动态发现多 Namespace 服务依赖拓扑与自定义 CRD 策略；② 激活工具目录中已预设契约的 read_incident_memory 历史故障向量检索与自动化复盘沉淀；③ 补齐 macOS/Linux 系统托盘与发布签名体系。',
+      question: '立足工程演进视角，当前 v0.1.0 最主要的架构未尽事宜及下一步路标是什么？',
+      thesis: 'v0.1.0 的核心目标是把权限分离与人类审批闭环跑通并建立可信基线；接下来需重点补齐动态集群拓扑发现、历史故障语义召回以及跨平台桌面分发。',
+      mechanism: '已在规划及预留契约层面体现的三个方向：① 将 backend/app/policy.py 从静态显式配置扩展到基于多命名空间与 OTel/ServiceGraph 的自动化发现策略生成；② 实质性落地已在工具目录占位契约化（read_incident_memory）的历史故障向量检索，使既往验证过的复盘档案能够闭环指导后续相似排障；③ 将原生系统托盘与签名分发由当前 Windows x64 NSIS（未签名）延伸至 macOS/Linux 与自动化签名流水线。',
+      tradeoff: '在引入历史记忆召回与多命名空间自动化拓扑时，必须谨慎评估跨业务边界的信息混叠与旧记忆误导新变更的风险，同样需受限于无工具校验和 Dry-Run 审查准则之下。',
       refs: ['backend/app/policy.py', 'backend/app/tools.py', 'README.md', 'electron-builder.yml'],
     },
   ];
@@ -653,7 +660,7 @@
   let activeToolsRisk = 'all';
   let activeScriptTab = '3min';
   let activeQaCategory = 'all';
-  let openQaIds = new Set(['qa-1', 'qa-3', 'qa-5']);
+  let openQaIds = new Set(['qa-1', 'qa-3', 'qa-4']);
   let lightboxItems = [];
   let lightboxIndex = 0;
 
@@ -667,14 +674,13 @@
   }
 
   /* ========================================================================
-   * 3. Navigation & Routing
+   * 3. Navigation & TOC Synchronization
    * ====================================================================== */
 
   function parseRouteFromHash() {
     const raw = (window.location.hash || '').replace(/^#/, '');
     if (!raw) return { route: 'overview', anchor: '' };
     if (VALID_ROUTES.includes(raw)) return { route: raw, anchor: '' };
-    // Allow deep section jump like #dev-api -> developer view + scroll
     for (const route of VALID_ROUTES) {
       if ((PAGE_TOC[route] || []).some(item => item.id === raw)) {
         return { route, anchor: raw };
@@ -749,7 +755,9 @@
       const jumpBtn = event.target.closest('[data-jump-route]');
       if (jumpBtn) {
         event.preventDefault();
-        switchRoute(jumpBtn.dataset.jumpRoute, '', true);
+        const href = jumpBtn.getAttribute('href') || '';
+        const anchor = href.startsWith('#') && !VALID_ROUTES.includes(href.slice(1)) ? href.slice(1) : '';
+        switchRoute(jumpBtn.dataset.jumpRoute, anchor, true);
         return;
       }
       const tocLink = event.target.closest('[data-toc-id]');
@@ -802,7 +810,7 @@
   }
 
   /* ========================================================================
-   * 5. Interactive Thinking Effort Frog Badges
+   * 5. Adaptive Thinking Effort Profiles
    * ====================================================================== */
 
   function renderThinkingPlayground() {
@@ -816,34 +824,33 @@
         <button
           type="button"
           class="thinking-btn ${active ? 'is-active' : ''}"
-          style="--thinking-accent: ${level.accent}"
           role="tab"
           aria-selected="${active}"
           data-thinking-id="${level.id}"
         >
-          <img src="${level.logo}" alt="${escapeHtml(level.mascot)} 徽章" width="48" height="48" />
-          <span class="thinking-code" style="color: ${level.accent}">${level.code} · ${escapeHtml(level.label)}</span>
-          <span class="thinking-mascot">${escapeHtml(level.mascot)}</span>
+          <img src="${level.logo}" alt="${escapeHtml(level.code)} 状态标识" width="32" height="32" />
+          <span class="thinking-code">${level.code} · ${escapeHtml(level.label)}</span>
+          <span class="thinking-sub">${escapeHtml(level.roleNote)}</span>
         </button>
       `;
     }).join('');
 
     const current = THINKING_LEVELS.find(item => item.id === activeThinkingId) || THINKING_LEVELS[2];
     detail.innerHTML = `
-      <div class="thinking-detail-avatar" style="border-color: ${current.accent}">
-        <img src="${current.logo}" alt="${escapeHtml(current.mascot)}" width="56" height="56" />
+      <div class="thinking-detail-avatar">
+        <img src="${current.logo}" alt="${escapeHtml(current.code)}" width="36" height="36" />
       </div>
       <div>
-        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-          <strong style="font-size: 16px;">${current.code} · ${escapeHtml(current.label)}（${escapeHtml(current.mascot)}）</strong>
-          <span class="badge" style="color: ${current.accent}; border-color: ${current.accent}; background: rgba(255,255,255,0.04);">${escapeHtml(current.note)}</span>
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px;">
+          <strong style="font-size: 14.5px; color: var(--text-primary);">${current.code} · ${escapeHtml(current.label)}</strong>
+          <span class="badge">${escapeHtml(current.roleNote)}</span>
         </div>
-        <p style="margin: 6px 0 0; font-size: 13.5px; color: var(--text-secondary);">${escapeHtml(current.guidance)}</p>
-        <div class="thinking-spec-pills">
-          <span class="badge badge-blue">观测上限：${escapeHtml(current.maxObs)}</span>
-          <span class="badge badge-yellow">推理轮次：${escapeHtml(current.maxTurns)}</span>
-          <span class="badge badge-green">Token 预算：${escapeHtml(current.maxTokens)}</span>
-          <span class="badge badge-neutral">源码：<code>runtime.go</code> &amp; <code>thinkingLevels.ts</code></span>
+        <p class="card-text" style="margin-top: 6px;">${escapeHtml(current.guidance)}</p>
+        <div class="thinking-spec-row">
+          <span>观测上限：<strong>${escapeHtml(current.maxObs)}</strong></span>
+          <span>推理轮次：<strong>${escapeHtml(current.maxTurns)}</strong></span>
+          <span>输出预算：<strong>${escapeHtml(current.maxTokens)}</strong></span>
+          <span>实现位置：<code>worker/runtime.go</code> · <code>thinkingLevels.ts</code></span>
         </div>
       </div>
     `;
@@ -862,13 +869,13 @@
   }
 
   /* ========================================================================
-   * 6. 24 Tools Interactive Matrix & Watchdog States
+   * 6. 24-Tool Inventory & Watchdog States
    * ====================================================================== */
 
   const RISK_META = {
     read: { label: '只读', cls: 'badge-green' },
     dispatch: { label: '调度', cls: 'badge-blue' },
-    guarded: { label: '按策略校验', cls: 'badge-yellow' },
+    guarded: { label: '策略校验', cls: 'badge-gold' },
     approval: { label: '人工审批', cls: 'badge-amber' },
   };
 
@@ -891,12 +898,12 @@
     }
 
     if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 24px; color: var(--text-muted);">未匹配到符合条件的能力工具，请尝试放宽过滤条件。</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 24px; color: var(--text-muted);">未检索到匹配的工具条目，请调整关键字或风险分级条件。</td></tr>';
       return;
     }
 
     tbody.innerHTML = filtered.map(tool => {
-      const risk = RISK_META[tool.risk] || { label: tool.risk, cls: 'badge-neutral' };
+      const risk = RISK_META[tool.risk] || { label: tool.risk, cls: '' };
       return `
         <tr>
           <td>
@@ -910,7 +917,7 @@
           <td><span class="badge ${risk.cls}">${risk.label}</span></td>
           <td>
             <div style="color: var(--text-primary);">${escapeHtml(tool.actors)}</div>
-            <div style="font-size: 11.5px; color: var(--accent-blue); margin-top: 3px;">${escapeHtml(tool.modelBoundary)}</div>
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px;">${escapeHtml(tool.modelBoundary)}</div>
           </td>
           <td>
             <div style="color: var(--text-secondary); margin-bottom: 4px;">${escapeHtml(tool.desc)}</div>
@@ -959,7 +966,7 @@
   }
 
   /* ========================================================================
-   * 7. Benchmark Charts & 20-Sample Table
+   * 7. Benchmark Charts & Raw 20-Sample Table
    * ====================================================================== */
 
   function initBenchmarkCharts() {
@@ -970,7 +977,7 @@
       const ceiling = Math.max(...BENCHMARK_SAMPLES.map(s => s.alertToVerificationMs)) * 1.08;
       barsContainer.innerHTML = BENCHMARK_SAMPLES.map(s => {
         const pct = Math.max(10, Math.round((s.alertToVerificationMs / ceiling) * 100));
-        const tip = `第 ${s.run} 轮 | 端到端 ${s.alertToVerificationMs.toFixed(2)} ms (分流 ${s.admissionMs} ms, 提案 ${s.proposalMs} ms, 复查 ${s.approvalToVerificationMs} ms) | 144 tok`;
+        const tip = `Run #${s.run} | 端到端 ${s.alertToVerificationMs.toFixed(2)} ms (分流 ${s.admissionMs} ms, 提案 ${s.proposalMs} ms, 复查 ${s.approvalToVerificationMs} ms) | 144 tok`;
         return `
           <div class="sample-bar-col" title="${escapeHtml(tip)}">
             <div class="sample-bar" style="height: ${pct}%;"></div>
@@ -983,43 +990,43 @@
     if (rawBody) {
       rawBody.innerHTML = BENCHMARK_SAMPLES.map(s => `
         <tr>
-          <td style="font-family: var(--font-mono);">#${s.run}</td>
-          <td style="font-family: var(--font-mono);">${s.admissionMs.toFixed(2)} ms</td>
-          <td style="font-family: var(--font-mono);">${s.proposalMs.toFixed(2)} ms</td>
-          <td style="font-family: var(--font-mono);">${s.approvalToVerificationMs.toFixed(2)} ms</td>
-          <td style="font-family: var(--font-mono); color: var(--accent-lime); font-weight: 700;">${s.alertToVerificationMs.toFixed(2)} ms</td>
-          <td style="font-family: var(--font-mono);">${s.tokens} tok</td>
-          <td style="font-family: var(--font-mono);">${s.baselineMs.toFixed(2)} ms</td>
-          <td style="font-family: var(--font-mono); color: var(--text-muted);">${s.baselineTokens.toLocaleString('en-US')} tok</td>
+          <td class="num-mono">#${s.run}</td>
+          <td class="num-mono">${s.admissionMs.toFixed(2)} ms</td>
+          <td class="num-mono">${s.proposalMs.toFixed(2)} ms</td>
+          <td class="num-mono">${s.approvalToVerificationMs.toFixed(2)} ms</td>
+          <td class="num-mono"><strong>${s.alertToVerificationMs.toFixed(2)} ms</strong></td>
+          <td class="num-mono">${s.tokens} tok</td>
+          <td class="num-mono">${s.baselineMs.toFixed(2)} ms</td>
+          <td class="num-mono" style="color: var(--text-muted);">${s.baselineTokens.toLocaleString('en-US')} tok</td>
         </tr>
       `).join('');
     }
   }
 
   /* ========================================================================
-   * 8. Defense Scripts & 15 Judge Q&As
+   * 8. Technical Presentation Outline & Review Q&As
    * ====================================================================== */
 
-  function renderDefenseScript() {
+  function renderPresentationOutline() {
     const timeline = document.getElementById('scriptTimeline');
     if (!timeline) return;
-    const steps = DEFENSE_SCRIPTS[activeScriptTab] || DEFENSE_SCRIPTS['3min'];
+    const steps = PRESENTATION_OUTLINES[activeScriptTab] || PRESENTATION_OUTLINES['3min'];
     timeline.innerHTML = steps.map(step => `
-      <article class="script-step">
-        <div>
-          <div class="script-time">${escapeHtml(step.time)}</div>
-          <div class="script-cue">${escapeHtml(step.cue)}</div>
+      <article class="outline-item">
+        <div class="outline-meta">
+          <div class="outline-phase">${escapeHtml(step.phase)}</div>
+          <div class="outline-view">${escapeHtml(step.view)}</div>
         </div>
-        <div>
-          <p class="script-speech">${escapeHtml(step.speech)}</p>
-          <div class="script-tip"><strong>临场要点：</strong>${escapeHtml(step.tip)}</div>
+        <div class="outline-body">
+          <p class="outline-claim">${escapeHtml(step.claim)}</p>
+          <div class="outline-evidence">${escapeHtml(step.evidence)}</div>
         </div>
       </article>
     `).join('');
   }
 
-  function initDefenseScripts() {
-    renderDefenseScript();
+  function initPresentationOutline() {
+    renderPresentationOutline();
     document.querySelectorAll('[data-script-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeScriptTab = btn.dataset.scriptTab;
@@ -1028,7 +1035,7 @@
           other.classList.toggle('is-active', active);
           other.setAttribute('aria-selected', String(active));
         });
-        renderDefenseScript();
+        renderPresentationOutline();
       });
     });
   }
@@ -1036,33 +1043,33 @@
   function getFilteredQAs() {
     const searchInput = document.getElementById('qaSearchInput');
     const term = (searchInput ? searchInput.value : '').trim().toLowerCase();
-    return DEFENSE_QA.filter(item => {
+    return REVIEW_QA.filter(item => {
       if (activeQaCategory !== 'all' && item.category !== activeQaCategory) return false;
       if (!term) return true;
-      return [item.question, item.core, item.evidence, item.category, ...item.refs]
+      return [item.question, item.thesis, item.mechanism, item.tradeoff, item.category, ...item.refs]
         .some(text => text.toLowerCase().includes(term));
     });
   }
 
-  function renderDefenseQA(highlightId) {
+  function renderReviewQA(highlightId) {
     const list = document.getElementById('qaList');
     if (!list) return;
     const items = getFilteredQAs();
 
     if (items.length === 0) {
-      list.innerHTML = '<div class="callout is-warn">没有匹配关键词的评委问题，请尝试更换检索词。</div>';
+      list.innerHTML = '<div class="callout is-caution">未检索到符合条件的问答条目，请更换关键词。</div>';
       return;
     }
 
     list.innerHTML = items.map(item => {
       const isOpen = openQaIds.has(item.id);
-      const num = String(DEFENSE_QA.indexOf(item) + 1).padStart(2, '0');
+      const num = String(REVIEW_QA.indexOf(item) + 1).padStart(2, '0');
       const catBadgeCls = {
         '架构设计': 'badge-blue',
         '安全可控': 'badge-amber',
         '模型与算法': 'badge-green',
-        '工程质量': 'badge-yellow',
-      }[item.category] || 'badge-neutral';
+        '工程质量': 'badge-gold',
+      }[item.category] || '';
 
       return `
         <article class="qa-card ${isOpen ? 'is-open' : ''} ${highlightId === item.id ? 'is-highlighted' : ''}" id="${item.id}" data-qa-id="${item.id}">
@@ -1070,16 +1077,20 @@
             <span class="qa-num">Q${num}</span>
             <span class="badge ${catBadgeCls}">${escapeHtml(item.category)}</span>
             <span class="qa-question">${escapeHtml(item.question)}</span>
-            <svg class="qa-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            <svg class="qa-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
           </button>
           <div class="qa-body" id="${item.id}-body" ${isOpen ? '' : 'hidden'}>
-            <div class="qa-core-box">
-              <span class="qa-core-label">核心回答要点（一句话破题）</span>
-              ${escapeHtml(item.core)}
+            <div class="qa-thesis">
+              <span class="qa-block-label">设计结论 / Design Decision</span>
+              ${escapeHtml(item.thesis)}
             </div>
-            <div class="qa-evidence-box">
-              <span class="qa-evidence-label">源码级技术证据支撑</span>
-              ${escapeHtml(item.evidence)}
+            <div class="qa-mechanism">
+              <span class="qa-block-label">机制与源码依据 / Mechanism &amp; Evidence</span>
+              ${escapeHtml(item.mechanism)}
+            </div>
+            <div class="qa-tradeoff">
+              <span class="qa-block-label">权衡与适用边界 / Trade-offs &amp; Limitations</span>
+              ${escapeHtml(item.tradeoff)}
             </div>
             <div class="qa-refs">
               ${item.refs.map(ref => `<code>${escapeHtml(ref)}</code>`).join('')}
@@ -1090,8 +1101,8 @@
     }).join('');
   }
 
-  function initDefenseQA() {
-    renderDefenseQA();
+  function initReviewQA() {
+    renderReviewQA();
 
     const list = document.getElementById('qaList');
     if (list) {
@@ -1103,19 +1114,18 @@
         const id = card.dataset.qaId;
         if (openQaIds.has(id)) openQaIds.delete(id);
         else openQaIds.add(id);
-        renderDefenseQA();
+        renderReviewQA();
       });
     }
 
     const searchInput = document.getElementById('qaSearchInput');
     if (searchInput) {
       searchInput.addEventListener('input', () => {
-        // Auto-open matches when searching
         const term = searchInput.value.trim();
         if (term) {
           getFilteredQAs().forEach(item => openQaIds.add(item.id));
         }
-        renderDefenseQA();
+        renderReviewQA();
       });
     }
 
@@ -1128,7 +1138,7 @@
         categoryGroup.querySelectorAll('.chip-btn').forEach(chip => {
           chip.classList.toggle('is-active', chip === btn);
         });
-        renderDefenseQA();
+        renderReviewQA();
       });
     }
 
@@ -1137,28 +1147,28 @@
     if (expandAllBtn) {
       expandAllBtn.addEventListener('click', () => {
         getFilteredQAs().forEach(item => openQaIds.add(item.id));
-        renderDefenseQA();
+        renderReviewQA();
       });
     }
     if (collapseAllBtn) {
       collapseAllBtn.addEventListener('click', () => {
         openQaIds.clear();
-        renderDefenseQA();
+        renderReviewQA();
       });
     }
   }
 
   /* ========================================================================
-   * 9. Global Search (Shortcut '/' + Cross-Page Instant Jump)
+   * 9. Global Cross-View Search ('/' Shortcut)
    * ====================================================================== */
 
   function buildSearchIndex() {
     const entries = [];
     const routeTitles = {
-      overview: '概览与演示',
-      developer: '架构与开发',
-      benchmark: '工具与评测',
-      defense: '答辩与 Q&A',
+      overview: '§1 概览与定位',
+      developer: '§2 架构与开发',
+      benchmark: '§3 工具与评测',
+      defense: '§4 评审与 Q&A',
     };
 
     for (const route of VALID_ROUTES) {
@@ -1188,11 +1198,11 @@
       });
     }
 
-    for (const qa of DEFENSE_QA) {
+    for (const qa of REVIEW_QA) {
       entries.push({
         title: qa.question,
-        badge: `评委 Q&A · ${qa.category}`,
-        snippet: qa.core,
+        badge: `评审 Q&A · ${qa.category}`,
+        snippet: qa.thesis,
         route: 'defense',
         anchorId: qa.id,
         qaId: qa.id,
@@ -1238,7 +1248,7 @@
         const qaSearch = document.getElementById('qaSearchInput');
         if (qaSearch) qaSearch.value = '';
         openQaIds.add(item.qaId);
-        renderDefenseQA(item.qaId);
+        renderReviewQA(item.qaId);
       }
 
       switchRoute(item.route, item.anchorId, true);
@@ -1258,7 +1268,7 @@
       selectedIndex = currentMatches.length > 0 ? 0 : -1;
 
       if (currentMatches.length === 0) {
-        dropdown.innerHTML = '<div class="search-empty">未找到匹配的章节、工具或评委问答</div>';
+        dropdown.innerHTML = '<div class="search-empty">未命中匹配的章节、工具或 Q&amp;A</div>';
       } else {
         dropdown.innerHTML = currentMatches.map((item, i) => `
           <button type="button" class="search-result-item ${i === selectedIndex ? 'is-active' : ''}" data-search-idx="${i}" role="option" aria-selected="${i === selectedIndex}">
@@ -1343,13 +1353,13 @@
           btn.classList.remove('is-copied');
         }, 1600);
       } catch {
-        btn.textContent = '请手动复制';
+        btn.textContent = '手动复制';
       }
     });
   }
 
   /* ========================================================================
-   * 11. Lightbox Media Zoom
+   * 11. Lightbox Media Viewer
    * ====================================================================== */
 
   function initLightbox() {
@@ -1377,13 +1387,13 @@
       const item = lightboxItems[lightboxIndex];
       imgEl.src = item.src;
       imgEl.alt = item.alt || item.caption;
-      captionEl.textContent = `${item.caption} (${lightboxIndex + 1}/${lightboxItems.length})`;
+      captionEl.textContent = `${item.caption} [${lightboxIndex + 1}/${lightboxItems.length}]`;
       modal.hidden = false;
     }
 
     function closeLightbox() {
       modal.hidden = true;
-      imgEl.src = '';
+      imgEl.src = TRANSPARENT_GIF;
     }
 
     triggers.forEach((trigger, idx) => {
@@ -1415,8 +1425,8 @@
     initThinkingPreview();
     initToolsMatrix();
     initBenchmarkCharts();
-    initDefenseScripts();
-    initDefenseQA();
+    initPresentationOutline();
+    initReviewQA();
     initGlobalSearch();
     initCodeCopy();
     initLightbox();
