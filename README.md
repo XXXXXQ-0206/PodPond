@@ -4,7 +4,7 @@
 
 # PodPond
 
-**面向 K3s / Kubernetes 的多 Agent 协同 AIOps 桌面控制台与隔离式诊断控制面**
+**基于多智能体的云原生智能运维与故障自愈系统（面向 K3s / Kubernetes 环境）**
 
 [![Version](https://img.shields.io/badge/release-v0.1.0-22C55E?style=flat-square&logo=github)](https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0)
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-0EA5E9?style=flat-square&logo=readthedocs&logoColor=white)](https://xxxxxQ-0206.github.io/PodPond/)
@@ -50,7 +50,7 @@
 
 ### 核心工作流动画演示
 
-| 6 级思考强度与奶蛙进化徽章 | 多 Agent Router 分派与 DAG 协同 | 服务端 Dry-Run YAML Diff 审批闭环 |
+| 6 档思考深度调节 | 多智能体排查与树状图 | 变更预览与人工审批 |
 | :---: | :---: | :---: |
 | ![自适应思考强度](docs/assets/demo-thinking-effort.gif) | ![多 Agent DAG 协同](docs/assets/demo-agent-tree.gif) | ![Dry-Run YAML Diff 审批](docs/assets/demo-hitl-diff.gif) |
 | 动态调节 `NONE` 到 `ULTRA` 推理深度，按需约束只读探测步数与多维交叉分析范围 | Router 主控自动分派 `norma-worker`、`diagnostician` 与 `recovery_reviewer` 并行协同 | 预览 Server-Side Dry-Run 精确差异，批准后校验资源版本并触发健康复查 |
@@ -176,17 +176,17 @@ Router 支持在对话时为不同故障复杂度指定 6 档推理思考等级�
 
 ## 📊 隔离基准测试对比（N=20）
 
-仓库附带自动化基准测试脚本 [`backend/tests/benchmark_diagnostic_lifecycle.py`](backend/tests/benchmark_diagnostic_lifecycle.py) 与实测原始采样数据 [`src/data/diagnostic-benchmark.json`](src/data/diagnostic-benchmark.json)（2026-11-26 于 Windows AMD64 / Python 3.12.10 生成）。
+仓库附带自动化基准测试脚本 [`backend/tests/benchmark_diagnostic_lifecycle.py`](backend/tests/benchmark_diagnostic_lifecycle.py) 与实测原始采样数据 [`src/data/diagnostic-benchmark.json`](src/data/diagnostic-benchmark.json)（2026-11-30 于 Windows AMD64 / Python 3.12.10 按统一报文估算口径生成）。
 
-- **测试方法**：连续运行 **20 轮** 独立顺序回环测试，每轮向回环 API 注入 **64 条混合告警**（1 条有效故障告警 + 24 条重复告警 + 24 条跨命名空间 `monitoring` 告警 + 15 条 `Watchdog` 监控信号，总计 **1,280 条**），在相同模拟集群适配器、回环 HTTP 与固定模型回复下，对比 **PodPond（含真实 Go Worker 隔离启动与变更后健康验收）** 与 **无 Fast Path 抑噪、无 Spill 日志压缩的单 ReAct 内存循环对照组**。
+- **测试方法**：连续运行 **20 轮** 独立顺序回环测试，每轮向回环 API 注入 **64 条混合告警**（1 条有效故障告警 + 24 条重复告警 + 24 条跨命名空间 `monitoring` 告警 + 15 条 `Watchdog` 监控信号，总计 **1,280 条**），在相同模拟集群适配器、同一报文字符估算公式（`len // 4`，完整计入各轮 `messages`、`tools` schema 与响应载荷）下，对比 **PodPond（含真实 Go Worker 隔离启动与变更后健康验收）** 与 **无 Fast Path 抑噪、无 Spill 日志压缩的单 ReAct 内存循环对照组**。
 
-| 评估指标 | PodPond 协同控制台 | 单 ReAct 对照组 | 实测差距 / 收益 |
+| 评估指标 | PodPond 智能运维系统 | 单 ReAct 对照组 | 实测差距 / 收益 |
 | :--- | :---: | :---: | :--- |
-| **单批次平均 Token 消耗** | **`144` tokens** | `74,466` tokens | **-99.81%**（约 517× 降耗） |
+| **单批次平均 Token 消耗** | **`3,089` tokens** | `74,082` tokens | **-95.83%**（约 24.0× 降耗，统一 `len // 4` 同口径估算） |
 | **噪音告警拦截率** | **`98.44%`**（`1,260 / 1,280`） | `0.00%`（`0 / 1,280`） | 每批 63/64 条零 Token 过滤 |
-| **单批次平均诊断次数** | **`1.0` 次/批** | `128.0` 次/批 | **-99.2%**（消除重复全量推理） |
+| **单批次平均诊断次数** | **`1.0` 次/批** | `128.0` 次/批 | **-99.2%**（减少重复全量遍历） |
 | **并发级联根因命中** | **`1/1` 命中（识别 `redis-store` 级联）** | `0/1`（仅排查单目标） | 具备跨服务拓扑级联提示 |
-| **端到端链路耗时（Mean / P95）** | **`1.86 s`（`1864.33 ms`） / `2.22 s`（`2222.72 ms`）** | `1.05 s`（`1051.04 ms`） / `1.31 s`（`1305.20 ms`） | PodPond 计入 Go Worker 进程冷启动、Dry-Run 与健康验收 |
+| **端到端链路耗时（Mean / P95）** | **`2.13 s`（`2133.03 ms`） / `2.52 s`（`2520.95 ms`）** | `1.31 s`（`1314.21 ms`） / `1.72 s`（`1723.10 ms`） | PodPond 计入 Go Worker 进程冷启动、Dry-Run 与健康验收 |
 
 <div align="center">
 

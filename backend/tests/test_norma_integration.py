@@ -55,7 +55,12 @@ def tool_call(identifier: str, name: str, arguments: dict) -> dict:
     }}
 
 
-def completion(job: dict, *, suggest_scale: bool) -> tuple[str, dict]:
+def estimate_tokens(payload: object, minimum: int) -> int:
+    encoded = json.dumps(payload, ensure_ascii=False)
+    return max(minimum, len(encoded) // 4)
+
+
+def completion(job: dict, *, suggest_scale: bool, meter_tokens: bool = False) -> tuple[str, dict]:
     request = job["request"]
     tools = request.get("tools", [])
     messages = request["messages"]
@@ -85,7 +90,11 @@ def completion(job: dict, *, suggest_scale: bool) -> tuple[str, dict]:
                 message["content"] = json.dumps({
                     "summary": SUMMARY, "suggestion": {"kind": "scale", "replicas": 2},
                 }, ensure_ascii=False) if suggest_scale else SUMMARY
-        usage = {"prompt_tokens": 30, "completion_tokens": 6}
+        usage = (
+            {"prompt_tokens": estimate_tokens(request, 48), "completion_tokens": estimate_tokens(message, 16)}
+            if meter_tokens
+            else {"prompt_tokens": 30, "completion_tokens": 6}
+        )
     else:
         system = " ".join(entry["content"] for entry in messages if entry["role"] == "system")
         phase = "diagnostician" if "diagnostician" in system else "recovery_reviewer"
@@ -94,7 +103,11 @@ def completion(job: dict, *, suggest_scale: bool) -> tuple[str, dict]:
         assert f"Task from the lead: {next(item['prompt'] for item in DELEGATIONS if item['agent_type'] == phase)}" in user_prompt
         read_evidence(user_prompt.rsplit("\n", 1)[1])
         message["content"] = ROLE_REPORTS[phase]
-        usage = {"prompt_tokens": 11, "completion_tokens": 7}
+        usage = (
+            {"prompt_tokens": estimate_tokens(request, 48), "completion_tokens": estimate_tokens(message, 16)}
+            if meter_tokens
+            else {"prompt_tokens": 11, "completion_tokens": 7}
+        )
     reason = "tool_calls" if "tool_calls" in message else "stop"
     return phase, {
         "leaseToken": job["leaseToken"],
@@ -116,7 +129,7 @@ async def test_norma_worker_consumes_relay_and_persists_scoped_evidence(tmp_path
     await run_worker_case(tmp_path, worker_binary, entrypoint=entrypoint, suggest_scale=suggest_scale)
 
 
-async def run_worker_case(tmp_path, worker_binary, *, entrypoint, suggest_scale, alert_mix=False):
+async def run_worker_case(tmp_path, worker_binary, *, entrypoint, suggest_scale, alert_mix=False, meter_tokens=False):
     if alert_mix and (entrypoint != "alertmanager" or not suggest_scale):
         raise ValueError("The benchmark mix requires the alert and approval flow")
     cluster = RecordingCluster()
@@ -192,7 +205,7 @@ async def run_worker_case(tmp_path, worker_binary, *, entrypoint, suggest_scale,
                         if claimed.status_code != 204:
                             assert claimed.status_code == 200, claimed.text
                             job = claimed.json()
-                            phase, result = completion(job, suggest_scale=suggest_scale)
+                            phase, result = completion(job, suggest_scale=suggest_scale, meter_tokens=meter_tokens)
                             assert phase not in relay_phases
                             if phase == "delegate":
                                 running = (await client.get(f"threads/{thread_id}", headers=OPERATOR)).json()
@@ -222,15 +235,23 @@ async def run_worker_case(tmp_path, worker_binary, *, entrypoint, suggest_scale,
                 assert cluster.calls == [("order-api", "readiness")]
                 lead, *children = thread["agentTeam"]
                 assert lead["role"] == "lead" and lead["status"] == "completed" and lead["summary"] == SUMMARY
-                assert [(member["role"], member["status"], member["summary"], member["totalTokens"])
-                        for member in children] == [(role, "completed", ROLE_REPORTS[role], 18) for role in TEAM_ROLES]
+                if meter_tokens:
+                    assert [(member["role"], member["status"], member["summary"])
+                            for member in children] == [(role, "completed", ROLE_REPORTS[role]) for role in TEAM_ROLES]
+                    assert all(member["totalTokens"] > 0 for member in children)
+                else:
+                    assert [(member["role"], member["status"], member["summary"], member["totalTokens"])
+                            for member in children] == [(role, "completed", ROLE_REPORTS[role], 18) for role in TEAM_ROLES]
                 assert thread["resourceRefs"] == [FakeCluster.pod["name"]]
                 assert len(thread["steps"]) == 2 and thread["steps"][0]["id"] == observed_step_id
                 assert [event["kind"] for event in thread["steps"][1]["executionTrace"]] == [
                     "tool_call", "observation", "summary",
                 ]
                 assert thread["steps"][0]["toolCall"]["output"] == {"pods": [FakeCluster.pod]}
-                assert thread["totalTokens"] == 144
+                if meter_tokens:
+                    assert thread["totalTokens"] > sum(member["totalTokens"] for member in children)
+                else:
+                    assert thread["totalTokens"] == 144
                 assert SUMMARY in thread["postMortem"]
                 assert all(report in thread["postMortem"] for report in ROLE_REPORTS.values())
                 if scale is None:

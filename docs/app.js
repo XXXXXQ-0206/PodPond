@@ -134,28 +134,28 @@
     { code: 'RECOVERED', label: '已恢复', tone: 'green', desc: '故障节点中断后的孤儿租约被重新调度，任务流恢复至健康就绪状态。' },
   ];
 
-  // Exact 20 samples from src/data/diagnostic-benchmark.json (2026-11-26)
+  // Exact 20 samples from src/data/diagnostic-benchmark.json (2026-11-30, symmetric payload sizing)
   const BENCHMARK_SAMPLES = [
-    { run: 1, admissionMs: 84.32, proposalMs: 1594.72, approvalToVerificationMs: 61.76, alertToVerificationMs: 1677.11, baselineMs: 892.06, tokens: 144, baselineTokens: 74466 },
-    { run: 2, admissionMs: 65.36, proposalMs: 1826.79, approvalToVerificationMs: 61.97, alertToVerificationMs: 1929.0, baselineMs: 802.82, tokens: 144, baselineTokens: 74466 },
-    { run: 3, admissionMs: 55.43, proposalMs: 1570.52, approvalToVerificationMs: 62.21, alertToVerificationMs: 1647.38, baselineMs: 942.92, tokens: 144, baselineTokens: 74466 },
-    { run: 4, admissionMs: 151.02, proposalMs: 2041.74, approvalToVerificationMs: 121.38, alertToVerificationMs: 2222.72, baselineMs: 2325.58, tokens: 144, baselineTokens: 74466 },
-    { run: 5, admissionMs: 89.91, proposalMs: 2287.87, approvalToVerificationMs: 97.06, alertToVerificationMs: 2407.37, baselineMs: 1305.2, tokens: 144, baselineTokens: 74466 },
-    { run: 6, admissionMs: 63.24, proposalMs: 1719.6, approvalToVerificationMs: 68.01, alertToVerificationMs: 1830.08, baselineMs: 1029.79, tokens: 144, baselineTokens: 74466 },
-    { run: 7, admissionMs: 69.46, proposalMs: 1720.67, approvalToVerificationMs: 68.09, alertToVerificationMs: 1804.56, baselineMs: 1074.17, tokens: 144, baselineTokens: 74466 },
-    { run: 8, admissionMs: 77.75, proposalMs: 1744.27, approvalToVerificationMs: 81.98, alertToVerificationMs: 1843.56, baselineMs: 1124.04, tokens: 144, baselineTokens: 74466 },
-    { run: 9, admissionMs: 70.98, proposalMs: 1848.93, approvalToVerificationMs: 71.79, alertToVerificationMs: 1936.91, baselineMs: 1064.01, tokens: 144, baselineTokens: 74466 },
-    { run: 10, admissionMs: 70.97, proposalMs: 1865.17, approvalToVerificationMs: 71.49, alertToVerificationMs: 1952.64, baselineMs: 1010.1, tokens: 144, baselineTokens: 74466 },
-    { run: 11, admissionMs: 74.35, proposalMs: 1690.88, approvalToVerificationMs: 61.68, alertToVerificationMs: 1768.21, baselineMs: 1004.61, tokens: 144, baselineTokens: 74466 },
-    { run: 12, admissionMs: 95.29, proposalMs: 1671.51, approvalToVerificationMs: 69.45, alertToVerificationMs: 1758.47, baselineMs: 1018.77, tokens: 144, baselineTokens: 74466 },
-    { run: 13, admissionMs: 53.65, proposalMs: 1750.37, approvalToVerificationMs: 73.13, alertToVerificationMs: 1839.19, baselineMs: 868.23, tokens: 144, baselineTokens: 74466 },
-    { run: 14, admissionMs: 97.45, proposalMs: 1758.15, approvalToVerificationMs: 62.83, alertToVerificationMs: 1836.39, baselineMs: 1053.84, tokens: 144, baselineTokens: 74466 },
-    { run: 15, admissionMs: 60.04, proposalMs: 1679.3, approvalToVerificationMs: 71.94, alertToVerificationMs: 1768.74, baselineMs: 980.24, tokens: 144, baselineTokens: 74466 },
-    { run: 16, admissionMs: 84.66, proposalMs: 1754.85, approvalToVerificationMs: 101.68, alertToVerificationMs: 1873.87, baselineMs: 1087.33, tokens: 144, baselineTokens: 74466 },
-    { run: 17, admissionMs: 57.34, proposalMs: 1856.73, approvalToVerificationMs: 68.54, alertToVerificationMs: 1963.68, baselineMs: 888.26, tokens: 144, baselineTokens: 74466 },
-    { run: 18, admissionMs: 57.67, proposalMs: 1670.98, approvalToVerificationMs: 72.74, alertToVerificationMs: 1759.16, baselineMs: 937.23, tokens: 144, baselineTokens: 74466 },
-    { run: 19, admissionMs: 55.9, proposalMs: 1689.4, approvalToVerificationMs: 61.57, alertToVerificationMs: 1766.46, baselineMs: 804.79, tokens: 144, baselineTokens: 74466 },
-    { run: 20, admissionMs: 65.41, proposalMs: 1603.84, approvalToVerificationMs: 59.11, alertToVerificationMs: 1701.2, baselineMs: 806.81, tokens: 144, baselineTokens: 74466 },
+    { run: 1, admissionMs: 127.54, proposalMs: 1933.06, approvalToVerificationMs: 98.02, alertToVerificationMs: 2047.54, baselineMs: 1393.97, tokens: 3089, baselineTokens: 74082 },
+    { run: 2, admissionMs: 41.76, proposalMs: 2174.35, approvalToVerificationMs: 99.19, alertToVerificationMs: 2288.64, baselineMs: 1066.25, tokens: 3089, baselineTokens: 74082 },
+    { run: 3, admissionMs: 49.61, proposalMs: 1896.99, approvalToVerificationMs: 66.54, alertToVerificationMs: 1979.73, baselineMs: 1029.28, tokens: 3089, baselineTokens: 74082 },
+    { run: 4, admissionMs: 74.37, proposalMs: 1775.74, approvalToVerificationMs: 73.96, alertToVerificationMs: 1889.36, baselineMs: 1196.18, tokens: 3089, baselineTokens: 74082 },
+    { run: 5, admissionMs: 92.05, proposalMs: 1754.98, approvalToVerificationMs: 85.64, alertToVerificationMs: 1857.6, baselineMs: 1252.57, tokens: 3089, baselineTokens: 74082 },
+    { run: 6, admissionMs: 64.2, proposalMs: 2207.26, approvalToVerificationMs: 90.94, alertToVerificationMs: 2323.61, baselineMs: 1340.82, tokens: 3089, baselineTokens: 74082 },
+    { run: 7, admissionMs: 94.21, proposalMs: 1948.32, approvalToVerificationMs: 78.8, alertToVerificationMs: 2043.91, baselineMs: 1163.48, tokens: 3089, baselineTokens: 74082 },
+    { run: 8, admissionMs: 49.57, proposalMs: 1748.38, approvalToVerificationMs: 84.32, alertToVerificationMs: 1872.71, baselineMs: 1189.52, tokens: 3089, baselineTokens: 74082 },
+    { run: 9, admissionMs: 70.16, proposalMs: 1920.19, approvalToVerificationMs: 73.79, alertToVerificationMs: 2009.73, baselineMs: 1208.68, tokens: 3089, baselineTokens: 74082 },
+    { run: 10, admissionMs: 78.99, proposalMs: 1864.06, approvalToVerificationMs: 75.0, alertToVerificationMs: 1955.83, baselineMs: 1090.64, tokens: 3089, baselineTokens: 74082 },
+    { run: 11, admissionMs: 115.65, proposalMs: 1891.71, approvalToVerificationMs: 82.83, alertToVerificationMs: 1991.85, baselineMs: 1249.03, tokens: 3089, baselineTokens: 74082 },
+    { run: 12, admissionMs: 73.46, proposalMs: 1823.07, approvalToVerificationMs: 74.43, alertToVerificationMs: 1940.88, baselineMs: 955.8, tokens: 3089, baselineTokens: 74082 },
+    { run: 13, admissionMs: 74.91, proposalMs: 1854.52, approvalToVerificationMs: 71.44, alertToVerificationMs: 1942.42, baselineMs: 1134.81, tokens: 3089, baselineTokens: 74082 },
+    { run: 14, admissionMs: 57.2, proposalMs: 1888.83, approvalToVerificationMs: 103.65, alertToVerificationMs: 2012.23, baselineMs: 1388.59, tokens: 3089, baselineTokens: 74082 },
+    { run: 15, admissionMs: 283.29, proposalMs: 3207.83, approvalToVerificationMs: 92.27, alertToVerificationMs: 3318.61, baselineMs: 1117.62, tokens: 3089, baselineTokens: 74082 },
+    { run: 16, admissionMs: 146.89, proposalMs: 2405.26, approvalToVerificationMs: 93.8, alertToVerificationMs: 2520.95, baselineMs: 1653.26, tokens: 3089, baselineTokens: 74082 },
+    { run: 17, admissionMs: 103.09, proposalMs: 2050.57, approvalToVerificationMs: 98.66, alertToVerificationMs: 2189.18, baselineMs: 1704.7, tokens: 3089, baselineTokens: 74082 },
+    { run: 18, admissionMs: 87.32, proposalMs: 1865.03, approvalToVerificationMs: 102.57, alertToVerificationMs: 2049.69, baselineMs: 1725.98, tokens: 3089, baselineTokens: 74082 },
+    { run: 19, admissionMs: 133.08, proposalMs: 2142.17, approvalToVerificationMs: 101.76, alertToVerificationMs: 2267.72, baselineMs: 1699.87, tokens: 3089, baselineTokens: 74082 },
+    { run: 20, admissionMs: 90.89, proposalMs: 2041.06, approvalToVerificationMs: 97.33, alertToVerificationMs: 2158.33, baselineMs: 1723.1, tokens: 3089, baselineTokens: 74082 },
   ];
 
   // 15 Calm Researcher Q&As (Design Decision / Mechanism & Evidence / Trade-offs & Limitations)
@@ -181,19 +181,19 @@
     {
       id: 'qa-3',
       category: '模型与算法',
-      question: 'Token 消耗从 74,466 降到 144（-99.81%）是否以牺牲诊断细节或召回率为前提？',
-      thesis: '该降幅主要依靠“规则预拦截已知冗余告警”与“外置全量日志以按需分页提取”，并不直接丢弃原始故障现场，但其节流幅度高度依赖实际输入流量中的噪声比例。',
-      mechanism: '首先，backend/app/console.py 的 Fast Path 对指纹窗口内重复告警（300s/86400s）、Pod→Deployment 归并事件、Watchdog/InfoInhibitor 心跳及非白名单命名空间进行 0 Token 拦截；其次，backend/app/cluster.py 将采样日志限制在 256 行 / 64 KiB 写入 PostgreSQL console_spill 表并分配 SpillRef，仅把摘要字段输入上下文，人类操作员和钻取步骤仍可通过 /api/v1/spill/{refId} 每页 50 行读取脱敏全文。',
+      question: 'Token 消耗从 74,082 降到 3,089（-95.83%）是否以牺牲诊断细节或召回率为前提？',
+      thesis: '该降幅是在与对照组完全对等的报文估算口径（len // 4，完整计入系统 Prompt、工具 JSON Schema 与多轮子智能体开销）下测得的，依靠“规则预拦截已知冗余告警”与“外置全量日志按需分页提取”，并不直接丢弃原始故障现场，但节流幅度依然依赖输入流量中的噪声比例。',
+      mechanism: '首先，backend/app/console.py 的 Fast Path 对指纹窗口内重复告警（300s/86400s）、Pod→Deployment 归并事件、Watchdog/InfoInhibitor 心跳及非白名单命名空间进行 0 Token 拦截；其次，backend/app/cluster.py 将采样日志限制在 256 行 / 64 KiB 写入 PostgreSQL console_spill 表并分配 SpillRef，仅把摘要字段输入上下文（即使计入 5 轮完整调用的系统指令与 Schema 也仅耗 3,089 tok），人类操作员和钻取步骤仍可通过 /api/v1/spill/{refId} 每页 50 行读取脱敏全文。',
       tradeoff: '当流量中出现极高并发的不同全新故障（冗余比例极低）时，Fast Path 拦截率将大幅回落，节约比例仅由 Spill 分页决定；此外，若日志关键词处于 256 行以外的历史滚动窗口内，需操作员通过 Spill 分页手工追查，模型在单次首轮采样中有遗漏早期深层日志的可能。',
       refs: ['backend/app/console.py', 'backend/app/cluster.py', 'backend/app/routes.py', 'src/data/diagnostic-benchmark.json'],
     },
     {
       id: 'qa-4',
       category: '模型与算法',
-      question: '评测中 PodPond 端到端 P95 延迟（2.22s）慢于单 ReAct 对照组（1.31s），如何看待这一差距？',
+      question: '评测中 PodPond 端到端 P95 延迟（2.52s）慢于单 ReAct 对照组（1.72s），如何看待这一差距？',
       thesis: '这是真实的跨进程安全隔离事务开销与单进程内存模拟桩之间的客观统计口径差异：PodPond 付出了约 0.8s 延迟代价来换取凭证隔离、持久化审计和双子智能体复核。',
-      mechanism: '在 backend/tests/benchmark_diagnostic_lifecycle.py 中，单 ReAct 基线直接于同一个测试 Python 进程内顺序执行内存 HTTP 桩并完成日志直灌；而 PodPond 的统计起点包含真实独立 Go 二进制冷启动与内部 HTTP 租约申请、SQLite/PG 原子落盘、双阶段协同、Dry-Run Diff 提案与健康复查全周期（其中仅入站分流与批准复查分别约占 ~74 ms）。',
-      tradeoff: '我们明确承认该 ~0.8s 开销在当前架构下不可忽略。在分钟级的微故障人工参与运维响应窗口内，不到 1 秒延迟与 99.81% 的推理预算节约相比是可接受的权衡；但如果目标迁移至需亚百毫秒自动扩容的实时流控层，则不应采用大模型或多进程诊断链路。',
+      mechanism: '在 backend/tests/benchmark_diagnostic_lifecycle.py 中，单 ReAct 基线直接于同一个测试 Python 进程内顺序执行内存 HTTP 桩并完成日志直灌；而 PodPond 的均值 2,133.03 ms 完整包含了独立编译 Go Worker 二进制启动与内部 HTTP 租约申请、SQLite/PG 原子落盘、5 轮协同推理、Dry-Run Diff 提案与健康复查全周期（其中入站分流与批准复查分别约占 95.41 ms 与 87.25 ms）。',
+      tradeoff: '我们明确承认该 ~0.8s 开销在当前架构下不可忽略。在分钟级的微故障人工参与运维响应窗口内，不到 1 秒延迟与 95.83% 的推理预算节约相比是可接受的权衡；但如果目标迁移至需亚百毫秒自动扩容的实时流控层，则不应采用大模型或多进程诊断链路。',
       refs: ['backend/tests/benchmark_diagnostic_lifecycle.py', 'src/pages/BenchmarkPage.tsx', 'src/data/diagnostic-benchmark.json'],
     },
     {
@@ -701,7 +701,7 @@
       const ceiling = Math.max(...BENCHMARK_SAMPLES.map(s => s.alertToVerificationMs)) * 1.08;
       barsContainer.innerHTML = BENCHMARK_SAMPLES.map(s => {
         const pct = Math.max(10, Math.round((s.alertToVerificationMs / ceiling) * 100));
-        const tip = `Run #${s.run} | 端到端 ${s.alertToVerificationMs.toFixed(2)} ms (分流 ${s.admissionMs} ms, 提案 ${s.proposalMs} ms, 复查 ${s.approvalToVerificationMs} ms) | 144 tok`;
+        const tip = `Run #${s.run} | 端到端 ${s.alertToVerificationMs.toFixed(2)} ms (分流 ${s.admissionMs} ms, 提案 ${s.proposalMs} ms, 复查 ${s.approvalToVerificationMs} ms) | ${s.tokens} tok`;
         return `
           <div class="sample-bar-col" title="${escapeHtml(tip)}">
             <div class="sample-bar" style="height: ${pct}%;"></div>

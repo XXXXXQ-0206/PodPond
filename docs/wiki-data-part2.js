@@ -425,10 +425,10 @@ window.PODPOND_WIKI_PAGES = window.PODPOND_WIKI_PAGES || [];
           <table class="wiki-table">
             <thead><tr><th>度量维度</th><th>PodPond（四层隔离实测）</th><th>单 ReAct 基线（内存桩）</th><th>结果描述与统计口径注解</th></tr></thead>
             <tbody>
-              <tr><td><strong>单批次平均 Token 消耗</strong></td><td class="num-mono"><strong>144.0 tok</strong></td><td class="num-mono">74,466.0 tok</td><td>下降 99.81%（约 517 倍缩减），源于 Fast Path 滤除冗余事件及 Spill 分页外置日志</td></tr>
+              <tr><td><strong>单批次平均 Token 消耗</strong></td><td class="num-mono"><strong>3,089.0 tok</strong></td><td class="num-mono">74,082.0 tok</td><td>下降 95.83%（约 24.0 倍缩减），双方均按同一报文长度估算公式（<code>len // 4</code>）统计真实入参和输出负荷</td></tr>
               <tr><td><strong>入站噪声过滤率</strong></td><td class="num-mono"><strong>98.44% (1,260 / 1,280)</strong></td><td class="num-mono">0.00% (128 次观测/批)</td><td>每批 64 条输入仅放行 1 条进入推理；基线需对每条告警循环拉取状态与全量日志</td></tr>
               <tr><td><strong>级联依赖定位准确度</strong></td><td><strong>1/1 命中（识别 <code>redis-store</code>）</strong></td><td>0/1（局限单服务排查）</td><td>面对 <code>order-api</code> 因上游 <code>redis-store</code> 零副本引发异常的场景准确识别依赖根因</td></tr>
-              <tr><td><strong>端到端处置延迟</strong></td><td class="num-mono">均值 1,864.33 ms · P50 1,833.24 ms · P95 2,222.72 ms</td><td class="num-mono">均值 1,051.04 ms · P95 1,305.20 ms</td><td>PodPond 耗时统计囊括了 Go 独立子进程冷启动、DB 事务落盘、Diff 生成审批与健康复查全周期；基线为同进程内存调用</td></tr>
+              <tr><td><strong>端到端处置延迟</strong></td><td class="num-mono">均值 2,133.03 ms · P50 2,012.23 ms · P95 2,520.95 ms</td><td class="num-mono">均值 1,314.21 ms · P95 1,723.10 ms</td><td>PodPond 耗时统计囊括了 Go 独立子进程冷启动、DB 事务落盘、Diff 生成审批与健康复查全周期；基线为同进程内存调用</td></tr>
             </tbody>
           </table>
         </div>
@@ -438,20 +438,20 @@ window.PODPOND_WIKI_PAGES = window.PODPOND_WIKI_PAGES || [];
               <img src="./assets/bench-efficiency.webp" alt="Token 消耗与噪音过滤效率对比" />
               <span class="figure-zoom-hint">放大查看</span>
             </div>
-            <figcaption class="figure-caption"><strong>单批次 Token 消耗与噪声截留比</strong>（144 tok vs 74,466 tok）</figcaption>
+            <figcaption class="figure-caption"><strong>单批次 Token 消耗与噪声截留比</strong>（3,089 tok vs 74,082 tok）</figcaption>
           </figure>
           <figure class="figure-card">
             <div class="figure-media js-lightbox-trigger" data-caption="图 6.2 · 20 轮实验端到端延迟分位与阶段时间占比">
               <img src="./assets/bench-latency.webp" alt="20 轮延迟分布柱状图" />
               <span class="figure-zoom-hint">放大查看</span>
             </div>
-            <figcaption class="figure-caption"><strong>端到端分阶段延迟</strong>（入站分流均值 74.73 ms；提案生成均值 1,761.07 ms）</figcaption>
+            <figcaption class="figure-caption"><strong>端到端分阶段延迟</strong>（入站分流均值 95.41 ms；提案生成均值 2,019.67 ms）</figcaption>
           </figure>
         </div>
         <div class="bench-samples-card">
           <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px;">
             <div><strong>20 轮独立样本分布 (Alert → Post-Check Verification)</strong><div style="font-size: 12px; color: var(--text-muted);">数据源：<code>src/data/diagnostic-benchmark.json</code>（悬停柱条查看具体毫秒值）</div></div>
-            <span class="badge badge-green">20 / 20 轮维持 63/64 过滤与 144 tok</span>
+            <span class="badge badge-green">20 / 20 轮维持 63/64 过滤与 3,089 tok</span>
           </div>
           <div class="samples-bars" id="benchSamplesBars" aria-label="20 轮端到端耗时柱状图"></div>
         </div>
@@ -467,8 +467,8 @@ window.PODPOND_WIKI_PAGES = window.PODPOND_WIKI_PAGES || [];
         <div class="callout is-warn">
           <strong>实验有效性讨论（Threats to Validity &amp; Caveats）：</strong>
           <ul>
-            <li><strong>对照组进程边界差异：</strong>基准对比中，单 ReAct 基线直接运行在同一进程内的内存 HTTP 模拟桩上，因而延迟更低（1.05s vs 1.86s）；PodPond 测量时间包含物理级进程启动、数据库落盘与 Dry-Run 全流程代价。</li>
-            <li><strong>输入负载特征依赖：</strong>Token 下降 99.81% 的幅度假定入口流量中含有大量重复及非白名单范围告警；如果输入场景变更为全量独立未见过的高熵并发异常，Fast Path 滤除收益将相应收窄，资源节约转由 Spill 外置分页主导。</li>
+            <li><strong>对照组进程边界差异：</strong>基准对比中，单 ReAct 基线直接运行在同一进程内的内存 HTTP 模拟桩上，因而延迟更低（1.31s vs 2.13s）；PodPond 测量时间包含物理级进程启动、数据库落盘与 Dry-Run 全流程代价。</li>
+            <li><strong>输入负载特征依赖：</strong>Token 下降 95.83% 的幅度假定入口流量中含有大量重复及非白名单范围告警；如果输入场景变更为全量独立未见过的高熵并发异常，Fast Path 滤除收益将相应收窄，资源节约转由 Spill 外置分页主导。</li>
             <li><strong>单机合成测试范围：</strong>20 轮评测运行于本机 Windows AMD64 回环适配环境，尚未涵盖大规模生产多集群高网络抖动或千节点规模调度压力。</li>
           </ul>
         </div>

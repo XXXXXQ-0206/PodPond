@@ -18,7 +18,7 @@ from fastapi import FastAPI
 
 from app.console import _cascade_note
 from test_console_api import FakeCluster, alert
-from test_norma_integration import DrilldownCascadeCluster, run_worker_case
+from test_norma_integration import DrilldownCascadeCluster, estimate_tokens, run_worker_case
 
 
 def _build_baseline_app(cluster: FakeCluster) -> FastAPI:
@@ -26,11 +26,11 @@ def _build_baseline_app(cluster: FakeCluster) -> FastAPI:
 
     @baseline_app.post("/model/complete")
     async def model_complete(payload: dict) -> dict:
-        prompt_text = json.dumps(payload, ensure_ascii=False)
-        prompt_tokens = max(48, len(prompt_text) // 4)
-        completion_tokens = 32
+        prompt_tokens = estimate_tokens(payload, 48)
+        summary = "Observed target deployment without Fast Path or Spill summarization."
+        completion_tokens = estimate_tokens({"role": "assistant", "content": summary}, 16)
         return {
-            "summary": "Observed target deployment without Fast Path or Spill summarization.",
+            "summary": summary,
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
         }
 
@@ -135,7 +135,9 @@ async def benchmark(binary: Path, runs: int) -> tuple[list[dict], dict]:
         for index in range(runs):
             trial = Path(directory) / f"run-{index + 1}"
             trial.mkdir()
-            sample = await run_worker_case(trial, binary, entrypoint="alertmanager", suggest_scale=True, alert_mix=True)
+            sample = await run_worker_case(
+                trial, binary, entrypoint="alertmanager", suggest_scale=True, alert_mix=True, meter_tokens=True,
+            )
             baseline = await run_baseline_case()
             sample["baselineAlertToVerificationMs"] = baseline["alertToVerificationMs"]
             sample["baselineDiagnostics"] = baseline["diagnostics"]
@@ -152,7 +154,7 @@ async def benchmark(binary: Path, runs: int) -> tuple[list[dict], dict]:
     baseline_filtered = sum(b["filtered"] for b in baseline_runs)
 
     comparison = {
-        "methodology": "同批 64 条混合告警、同一模拟集群适配器、回环 HTTP 与固定模型响应下的隔离实测（单 ReAct 对照组无 Fast Path 抑制与 Spill 日志压缩）",
+        "methodology": "同批 64 条混合告警、同一模拟集群适配器、统一报文字符估测公式（len // 4）及固定模型响应下的隔离实测（单 ReAct 对照组无 Fast Path 抑制与 Spill 日志压缩）",
         "podpond": {
             "p95Ms": _percentile(podpond_times, 0.95),
             "meanMs": round(sum(podpond_times) / len(podpond_times), 2),
