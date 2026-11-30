@@ -3,29 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PodPond · 系统架构规范、开发手册与技术评审文档 (v0.1.0)</title>
-  <meta name="description" content="PodPond 面向 K3s 故障治理与受控变更的工程技术文档：涵盖四层隔离架构、接口契约、24 工具边界清单、定量评测方法论、局限性说明与架构评审 Q&A。" />
+  <title>PodPond · 中文技术维基与系统文档 (XXXXXQ-0206/PodPond)</title>
+  <meta name="description" content="PodPond (XXXXXQ-0206/PodPond) 中文技术维基：覆盖四层系统架构、FastAPI 控制面、Go Norma Worker、Electron/Tauri 客户端、K3s 部署与基准评测。" />
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="site-header">
-    <div class="header-inner">
+  <header class="wiki-header">
+    <div class="wiki-header-inner">
       <div class="header-left">
-        <a href="#overview" class="brand-link" data-route="overview" aria-label="PodPond 文档首页">
+        <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="展开目录" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <a href="#1-overview" class="brand-link" data-page-id="1-overview" aria-label="PodPond 技术维基首页">
           <img src="./assets/logo.png" alt="PodPond 标识" class="brand-mark" width="24" height="24" />
-          <span class="brand-title">PodPond</span>
-          <span class="brand-subtitle">v0.1.0 · Technical Doc</span>
+          <span class="brand-wordmark">PodPond Wiki</span>
+          <span class="brand-repo">XXXXXQ-0206/PodPond</span>
         </a>
-        <nav class="primary-nav" aria-label="主导航">
-          <button type="button" class="nav-tab-btn is-active" data-route="overview">§1 概览与定位</button>
-          <button type="button" class="nav-tab-btn" data-route="developer">§2 架构与开发</button>
-          <button type="button" class="nav-tab-btn" data-route="benchmark">§3 工具与评测</button>
-          <button type="button" class="nav-tab-btn" data-route="defense">§4 评审与 Q&amp;A</button>
-        </nav>
       </div>
 
-      <div class="header-right">
+      <div class="header-actions">
         <div class="search-wrap" id="globalSearchWrap">
           <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="8"></circle>
@@ -35,996 +36,88 @@
             type="search"
             id="globalSearchInput"
             class="search-input"
-            placeholder="检索章节、工具或 Q&amp;A…"
+            placeholder="搜索维基条目、符号、工具或 Q&amp;A…"
             aria-label="全局检索"
             autocomplete="off"
           />
           <kbd class="search-kbd">/</kbd>
-          <div class="search-dropdown" id="globalSearchResults" hidden role="listbox" aria-label="检索结果"></div>
+          <div class="search-dropdown" id="globalSearchResults" hidden role="listbox" aria-label="搜索结果"></div>
         </div>
-        <a class="header-link-btn" href="https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer" title="下载 v0.1.0 安装包与演示附件">
+
+        <a class="header-btn" href="https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer" title="下载 v0.1.0 发行附件">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <span>Release v0.1.0</span>
+          <span>v0.1.0</span>
         </a>
-        <a class="header-link-btn" href="https://github.com/XXXXXQ-0206/PodPond" target="_blank" rel="noopener noreferrer" title="访问 GitHub 仓库">
+
+        <a class="header-btn" href="https://github.com/XXXXXQ-0206/PodPond" target="_blank" rel="noopener noreferrer" title="访问 GitHub 仓库">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
           </svg>
-          <span>源码仓库</span>
+          <span>GitHub</span>
         </a>
-        <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="展开目录导航" aria-expanded="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="3" y1="6" x2="21" y2="6"></line>
-            <line x1="3" y1="12" x2="21" y2="12"></line>
-            <line x1="3" y1="18" x2="21" y2="18"></line>
+
+        <button type="button" class="header-btn theme-toggle-btn" id="themeToggleBtn" aria-label="切换明暗显示模式" title="切换浅色 / 深色主题">
+          <svg id="themeIconSun" hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
           </svg>
         </button>
       </div>
     </div>
   </header>
 
-  <div class="mobile-tabs-strip" aria-label="移动端视图切换">
-    <button type="button" class="mobile-tab-btn is-active" data-route="overview">§1 概览与定位</button>
-    <button type="button" class="mobile-tab-btn" data-route="developer">§2 架构与开发</button>
-    <button type="button" class="mobile-tab-btn" data-route="benchmark">§3 工具与评测</button>
-    <button type="button" class="mobile-tab-btn" data-route="defense">§4 评审与 Q&amp;A</button>
-  </div>
-
   <div class="drawer-scrim" id="drawerScrim" hidden></div>
 
-  <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="文档目录导航">
-      <div>
-        <h2 class="sidebar-group-title">当前章节目录</h2>
-        <nav class="toc-list" id="sidebarToc"></nav>
-      </div>
-
-      <div class="sidebar-meta">
-        <div class="sidebar-meta-row">
-          <span>Release</span>
-          <code>v0.1.0</code>
-        </div>
-        <div class="sidebar-meta-row">
-          <span>Agent Runtime</span>
-          <code>Norma v0.4.4</code>
-        </div>
-        <div class="sidebar-meta-row">
-          <span>Target Cluster</span>
-          <code>K3s (demo-app)</code>
-        </div>
-        <div class="sidebar-meta-row">
-          <span>Benchmark</span>
-          <code>2026-11-26 · 20 runs</code>
-        </div>
-      </div>
+  <div class="wiki-shell">
+    <!-- Left Sidebar: Full 33-page DeepWiki Tree -->
+    <aside class="wiki-left-nav" id="leftSidebar" aria-label="维基目录树">
+      <div class="index-stamp">最近代码索引: 2026-11-30 (b4e94c5)</div>
+      <nav class="wiki-tree" id="wikiNavTree"></nav>
     </aside>
 
-    <main class="main-content" id="mainContent">
-      <div class="doc-container">
-        <!-- ================================================================ -->
-        <!-- VIEW 1: 系统概览与设计动机 (#overview)                            -->
-        <!-- ================================================================ -->
-        <section class="portal-view" id="view-overview" data-view="overview">
-          <header class="doc-header section-block" id="ov-hero">
-            <div class="doc-kicker">PODPOND ENGINEERING REPORT · SECTION 01</div>
-            <h1 class="doc-title">PodPond：权限隔离的 K3s 多智能体故障诊断与受控变更控制面</h1>
-            <p class="doc-abstract">
-              在面向 Kubernetes（K3s）生产环境的自动排障系统中，直接把原始告警与全量容器日志接入大语言模型存在上下文冗余、Token 成本不可控及高危写操作越权等工程约束。PodPond 将诊断流程拆分为确定性入口降噪（Fast Path）、分片溢出日志存储（Spill）、无集群凭证的只读 Go 推理进程（Norma Worker）与基于 Server-Side Dry-Run 的人工在环审批（HITL）执行器，实现诊断过程的可观测、可审计与最小权限收敛。
-            </p>
-            <div class="doc-meta-bar">
-              <a href="#defense" class="btn btn-primary" data-jump-route="defense">查阅评审纲要与 15 项技术 Q&amp;A</a>
-              <a href="#benchmark" class="btn" data-jump-route="benchmark">工具边界矩阵与实验基准</a>
-              <a href="https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0" class="btn" target="_blank" rel="noopener noreferrer">获取 v0.1.0 构建产物</a>
-              <a href="https://github.com/XXXXXQ-0206/PodPond" class="btn" target="_blank" rel="noopener noreferrer">源码仓库</a>
-            </div>
-
-            <div class="metrics-strip" role="region" aria-label="核心评测指标摘要">
-              <div class="metric-cell">
-                <div class="metric-label">单批次平均 Token 消耗</div>
-                <div class="metric-value">144 vs 74,466</div>
-                <div class="metric-note">相比未降噪单 ReAct 基线下降 99.81%</div>
-              </div>
-              <div class="metric-cell">
-                <div class="metric-label">入口噪音拦截率</div>
-                <div class="metric-value">98.44%</div>
-                <div class="metric-note">20 轮 1,280 条输入拦截 1,260 条（0 Token）</div>
-              </div>
-              <div class="metric-cell">
-                <div class="metric-label">端到端闭环耗时</div>
-                <div class="metric-value">1,864.33 ms</div>
-                <div class="metric-note">均值 1.86 s · P50 1.83 s · P95 2.22 s</div>
-              </div>
-              <div class="metric-cell">
-                <div class="metric-label">级联故障定位</div>
-                <div class="metric-value">1/1 命中</div>
-                <div class="metric-note">识别上游 redis-store（对照组 0/1）</div>
-              </div>
-            </div>
-          </header>
-
-          <section class="section-block">
-            <figure class="figure-card">
-              <div class="figure-media js-lightbox-trigger" data-caption="图 1 · PodPond 主控制台：左侧 Fast Path 入口统计与诊断事务流，中间 Router 对话及 Dry-Run 审批卡，右侧 Worktree 协同树与 K3s 资源检视面板。">
-                <img src="./assets/hero-console.webp" alt="PodPond 桌面端四栏工作台主界面" />
-                <span class="figure-zoom-hint">放大查看</span>
-              </div>
-              <figcaption class="figure-caption">
-                <strong>图 1：控制台主工作台布局。</strong>聚合入口事件过滤计数、事务推理轨迹、双子智能体协同拓扑以及 K3s 命名空间实时资源状态。
-              </figcaption>
-            </figure>
-          </section>
-
-          <section class="section-block" id="ov-contrast">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 1.2 PROBLEM STATEMENT &amp; MITIGATION</div>
-                <h2 class="section-title">关键工程问题与架构约束</h2>
-                <p class="section-desc">针对 AIOps 引入大语言模型时在成本、可信度与权限边界上的四项主要约束条件。</p>
-              </div>
-            </div>
-            <div class="grid-2">
-              <article class="contrast-card">
-                <div class="contrast-heading">1. 告警风暴引发的推理队列拥塞与预算耗散</div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[问题]</span>Alertmanager 重试通知、<code>Watchdog</code> 存活性心跳及非托管命名空间噪声若全量送入模型，将触发无意义的上下文推理。
-                </div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[对策]</span>控制面 <code>backend/app/console.py</code> 在持久化前运行确定性 Fast Path：基于 SHA-256 告警指纹窗口去重、Pod→Deployment 归并、命名空间白名单过滤与已解除告警拦截，在 0 Token 开销下过滤 <code>98.44%</code> 冗余事件。
-                </div>
-              </article>
-
-              <article class="contrast-card">
-                <div class="contrast-heading">2. 原始容器日志导致的上下文溢出与注意力稀释</div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[问题]</span>每次容器异常直接将数千行日志整体并入 Prompt（对照组单批次均耗 <code>74,466</code> tok），易超出窗口限制或干扰关键异常堆栈提取。
-                </div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[对策]</span><code>backend/app/cluster.py</code> 将采集日志截断上限至 256 行 / 64 KiB，原始脱敏文本落入 PostgreSQL <code>console_spill</code> 表并生成 <code>SpillRef</code>；模型默认仅接收结构化摘要，人工及界面可经 <code>/spill/{refId}</code> 以每页 50 行分页钻取。
-                </div>
-              </article>
-
-              <article class="contrast-card">
-                <div class="contrast-heading">3. 单体 Agent 读写耦合与日志注入越权风险</div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[问题]</span>若推理进程同时持有集群读写凭证或任意执行终端权限，容器输出中的对抗性文本（Prompt Injection）或推理偏差可能触发非预期写操作。
-                </div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[对策]</span>Go Norma Worker 运行态<strong>不挂载 Kubernetes ServiceAccount Token</strong>，且运行时校验白名单仅允许只读观测与固定协同工具；任何状态修改必须转由独立 <code>podpond-action-executor</code> 先执行 Server-Side Dry-Run 产出 Diff，并经 Watchdog 心跳巡检（周期 10s）防范循环卡死。
-                </div>
-              </article>
-
-              <article class="contrast-card">
-                <div class="contrast-heading">4. 中心化后端托管个人大模型凭证的安全合规难题</div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[问题]</span>在共享服务端以环境变量或 Secret 集中存放高权限大模型 API Key，既增加密钥外泄暴露面，也违背零信任工作站密钥隔离原则。
-                </div>
-                <div class="contrast-row">
-                  <span class="contrast-tag">[对策]</span>凭证经桌面端 Electron <code>safeStorage</code>（Windows DPAPI）加密存于本地 <code>model-api/profiles.json</code> 并支持多 Key 故障切换；控制面仅通过绑定 OIDC 身份的双向 WSS 信道（<code>podpond-relay-v1</code>）向本机中继派发脱敏后的推理载荷。
-                </div>
-              </article>
-            </div>
-          </section>
-
-          <section class="section-block" id="ov-gifs">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 1.3 INTERACTION TRACES</div>
-                <h2 class="section-title">核心工作流运行轨迹记录</h2>
-                <p class="section-desc">对应规范化指令增强、多智能体协同树钻取及审批执行闭环的三段实时录制（点击图片打开高清放大视图）。</p>
-              </div>
-            </div>
-            <div class="grid-3">
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 2 · 指令流式规范化与六档推理预算切换轨迹（NONE 至 ULTRA）">
-                  <img src="./assets/demo-thinking-effort.gif" alt="思考深度切换与指令优化工作流" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 2：推理深度选择与指令增强。</strong>通过本地 WSS 中继对排障输入执行流式结构化改写，并在 <code>NONE → ULTRA</code> 档位间动态约束观测与轮次上限。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 3 · Worktree 视图下的双子智能体并行协同与结果审查">
-                  <img src="./assets/demo-agent-tree.gif" alt="多智能体协同树与节点钻取过程" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 3：有界多智能体协同图谱。</strong>主协调器采集观测后固定并行派生 <code>diagnostician</code> 与 <code>recovery_reviewer</code>（无工具调用权限），支持树形/节点细节交互核验。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 4 · Server-Side Dry-Run YAML Diff 预览、指令补充驳回与批准执行闭环">
-                  <img src="./assets/demo-hitl-diff.gif" alt="HITL 审批与 YAML Diff 执行闭环" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 4：HITL 审批与变更后核验。</strong>展示带 SHA-256 摘要的 YAML Diff 审查、驳回后按补充指令重规划，以及批准后经乐观锁校验落地执行并触发健康复查。
-                </figcaption>
-              </figure>
-            </div>
-          </section>
-
-          <section class="section-block" id="ov-gallery">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 1.4 SUBSYSTEM VIEWS</div>
-                <h2 class="section-title">控制台主要功能视图</h2>
-                <p class="section-desc">覆盖工具边界目录、K3s 负载与日志检视、执行轨迹归档及安全审计守护四大子系统页面。</p>
-              </div>
-            </div>
-            <div class="grid-2">
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 5 · 工具能力目录（24 项内置工具按只读/调度/策略校验/人工审批分级）与只读 MCP 调试抽屉">
-                  <img src="./assets/tools-catalog.webp" alt="PodPond 工具目录界面" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 5：工具能力目录与 MCP 集成页。</strong>展示四级风险边界分类，并支持在详情抽屉对受控工作负载试运行 <code>RUNNABLE</code> 只读观测项。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 6 · K3s 集群检视：Pod 就绪态势、--previous 容器退出日志与自适应指标曲线">
-                  <img src="./assets/workloads-k3s.webp" alt="PodPond K3s 集群资源检视界面" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 6：K3s 负载、日志检索与时序指标页。</strong>支持关键词过滤、<code>--previous</code> 崩溃前容器日志提取，并为非 HTTP 服务（如 Redis）保留基础资源曲线。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 7 · 故障档案复盘：SSE 事件序与 trace.delta 执行步骤回溯及 Markdown 报告生成">
-                  <img src="./assets/events-postmortem.webp" alt="PodPond 故障档案与 trace.delta 界面" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 7：故障事件流与复盘归档页。</strong>按事务聚合 <code>trace.delta</code> 步骤日志、关联 <code>SpillRef</code> 原始分页记录并沉淀结构化 Markdown 复盘报告。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 8 · 安全审计与 Watchdog：L0–L3 最小权限边界、操作流水与熔断状态机">
-                  <img src="./assets/audit-watchdog.webp" alt="PodPond 安全审计与 Watchdog 页面" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 8：安全审计与 Watchdog 监护页。</strong>呈现只读/写分离角色权限范围、全链路操作审计日志以及 Watchdog 心跳检测与熔断演练入口。
-                </figcaption>
-              </figure>
-            </div>
-          </section>
-
-          <section class="section-block" id="ov-thinking">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 1.5 ADAPTIVE REASONING BUDGET</div>
-                <h2 class="section-title">分级推理预算策略（Thinking Effort Profiles）</h2>
-                <p class="section-desc">对应 <code>src/components/brand/thinkingLevels.ts</code> 与 Go Worker <code>worker/runtime.go</code>，依据告警复杂程度限定观测步数与 Token 上限。</p>
-              </div>
-            </div>
-            <div class="thinking-grid" id="thinkingGrid" role="tablist" aria-label="选择推理预算档位"></div>
-            <div class="thinking-detail" id="thinkingDetailBox" aria-live="polite"></div>
-          </section>
-
-          <section class="section-block" id="ov-release">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 1.6 ARTIFACTS &amp; ATTRIBUTION</div>
-                <h2 class="section-title">发行产物说明与开源许可归属</h2>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="card">
-                <h3 class="card-title"><span class="badge badge-gold">v0.1.0</span> 桌面客户端分发产物</h3>
-                <p class="card-text">
-                  Windows x64 桌面安装包位于 <code>release/podpond/PodPond-0.1.0-Setup.exe</code>（未签名 NSIS 安装程序，<code>appId: dev.super-aiops.console</code>），免安装运行目录位于 <code>release/podpond/win-unpacked/PodPond.exe</code>。发布页同时归档了演示幻灯片及 6 段原始屏幕录制视频。
-                </p>
-                <div class="doc-meta-bar" style="margin-top: 12px;">
-                  <a class="btn btn-sm" href="https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">查看 Release v0.1.0</a>
-                  <a class="btn btn-sm" href="https://github.com/XXXXXQ-0206/PodPond" target="_blank" rel="noopener noreferrer">GitHub 源码</a>
-                </div>
-              </div>
-              <div class="card">
-                <h3 class="card-title"><span class="badge badge-blue">MIT</span> 第三方开源归属声明</h3>
-                <p class="card-text">
-                  依据仓库根目录 <code>THIRD_PARTY_NOTICES.md</code>：Worktree 拓扑画布、缩放控制栏及垂直直角边与贝塞尔连接线设计改编自 <strong>DSH Better Sidebar</strong> 的 <code>TasksGraph.tsx</code>（MIT License，Copyright © 2026 dsh-external）。
-                </p>
-                <p class="card-text">
-                  其余核心依赖包含 React 18、Vite 6、Tailwind CSS v4、Electron 45、Tauri 2 (Rust)、FastAPI、SQLAlchemy、Kubernetes Python Client 与 <code>github.com/Autumn-27/norma v0.4.4</code>。
-                </p>
-              </div>
-            </div>
-          </section>
-        </section>
-
-        <!-- ================================================================ -->
-        <!-- VIEW 2: 全栈架构与二次开发指南 (#developer)                        -->
-        <!-- ================================================================ -->
-        <section class="portal-view" id="view-developer" data-view="developer" hidden>
-          <header class="doc-header section-block" id="dev-arch">
-            <div class="doc-kicker">ARCHITECTURE &amp; DEVELOPER SPECIFICATION · SECTION 02</div>
-            <h1 class="doc-title">四层解耦系统架构、接口契约与二次开发指南</h1>
-            <p class="doc-abstract">
-              面向接手维护、工具扩展或私有环境部署的研发人员。本节严格对齐仓库实际文件组织与运行约束，详述控制、推理、执行、监护四层隔离拓扑、本地及 WSL K3s 开发联调流程、四类扩展切入点与全量 API 契约表。
-            </p>
-          </header>
-
-          <section class="section-block" id="dev-layers">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.1 FOUR-LAYER ISOLATED RUNTIME</div>
-                <h2 class="section-title">四层职责分离与凭证隔离模型</h2>
-                <p class="section-desc">各进程保有独立凭证或零集群凭证，任何单一服务妥协无法同时获取模型密钥与集群写权限。</p>
-              </div>
-            </div>
-            <div class="arch-stack">
-              <article class="arch-layer">
-                <div class="arch-layer-meta">
-                  <span class="arch-layer-id">LAYER 01</span>
-                  <span class="arch-layer-name">桌面与控制台壳层</span>
-                  <span class="arch-layer-stack">React 18 · Electron 45 · Tauri 2</span>
-                </div>
-                <div class="arch-layer-body">
-                  <ul class="card-list">
-                    <li><strong>前端控制台 (<code>src/</code>)</strong>：<code>App.tsx</code> 管理 7 个功能视图（工作台、故障事件、集群、工具、审计与 Watchdog、实验对比、设置），经 <code>ConsoleProvider</code> 消费 REST 快照与 SSE 增量事件，内建组件结构检查器（<code>Ctrl+Shift+X</code>）。</li>
-                    <li><strong>Electron 安全主进程 (<code>electron/</code>)</strong>：启用 <code>contextIsolation: true</code> 与 <code>sandbox: true</code>；负责 OIDC PKCE 认证、Windows DPAPI 加密本地密钥池（<code>model-api/profiles.json</code>）、<code>podpond-relay-v1</code> 双向 WSS 中继与只读 MCP 客户端。</li>
-                    <li><strong>Tauri 2 托盘侧车 (<code>src-tauri/</code>)</strong>：独立编译产物 <code>podpond-tray.exe</code> 经标准输入输出 JSON 行协议（<code>tray.ready</code> / <code>tray.toggle</code> / <code>host.shutdown</code>）托管托盘生命周期，窗口关闭后保持模型中继后台运行。</li>
-                  </ul>
-                </div>
-              </article>
-
-              <article class="arch-layer">
-                <div class="arch-layer-meta">
-                  <span class="arch-layer-id">LAYER 02</span>
-                  <span class="arch-layer-name">FastAPI 控制面</span>
-                  <span class="arch-layer-stack">Python 3.12 · PG 16 · Redis</span>
-                </div>
-                <div class="arch-layer-body">
-                  <ul class="card-list">
-                    <li><strong>入口降噪 (<code>console.py</code>)</strong>：<code>/webhooks/alertmanager</code> 采用独立 Bearer 令牌鉴权，按告警指纹窗口、Pod→Deployment 归并与命名空间白名单过滤冗余信号。</li>
-                    <li><strong>存储与通知解耦 (<code>store.py</code> / <code>notifier.py</code>)</strong>：PostgreSQL 持久化权威状态（<code>console_projection</code>、<code>console_event</code>、<code>console_spill</code>、<code>console_relay_state</code>）；Redis 仅作实时 Pub/Sub 唤醒提示，<strong>Redis 异常时控制面无缝降级至 PG 轮询</strong>，<code>/health/ready</code> 返回 HTTP 200（<code>status: degraded</code>）。</li>
-                    <li><strong>受限只读采集网关 (<code>cluster.py</code>)</strong>：使用专用只读 <code>podpond-observer</code> SA（或拒绝 <code>exec</code> / <code>auth-provider</code> 的静态 kubeconfig），对返回体积施加硬截断并自动落盘 Spill。</li>
-                  </ul>
-                </div>
-              </article>
-
-              <article class="arch-layer">
-                <div class="arch-layer-meta">
-                  <span class="arch-layer-id">LAYER 03</span>
-                  <span class="arch-layer-name">Go Norma 有界推理进程</span>
-                  <span class="arch-layer-stack">Go 1.26.3 · Norma v0.4.4</span>
-                </div>
-                <div class="arch-layer-body">
-                  <ul class="card-list">
-                    <li><strong>零 K8s 凭证设计 (<code>backend/worker-go/</code>)</strong>：Pod 不挂载 Kubernetes ServiceAccount Token，仅凭内部 Bearer 密钥向控制面 <code>/internal/worker/*</code> 竞争租约（外部 Worker 默认 120s / 本地 90s）并定时心跳。</li>
-                    <li><strong>固定工具契约与序列校验 (<code>tool.go</code> / <code>runtime.go</code>)</strong>：强制校验调用顺序为「主观测 <code>observe_demo_app</code>（<code>v4</code> 钻取不超过 3 次）→ 可选 <code>query_mcp_tool</code>（不超过 2 次）→ 并行协同 <code>delegate_sre_team</code>（1 次）」。</li>
-                    <li><strong>无工具双角色子智能体 (<code>delegation.go</code>)</strong>：并发调度 <code>diagnostician</code> 与 <code>recovery_reviewer</code>，注入空工具注册表 <code>tool.NewRegistry()</code>，锁定 <code>MaxTurns: 1</code>、<code>MaxTokens: 700</code>。</li>
-                  </ul>
-                </div>
-              </article>
-
-              <article class="arch-layer">
-                <div class="arch-layer-meta">
-                  <span class="arch-layer-id">LAYER 04</span>
-                  <span class="arch-layer-name">隔离执行器、守护与压测</span>
-                  <span class="arch-layer-stack">executor.py · watchdog.py</span>
-                </div>
-                <div class="arch-layer-body">
-                  <ul class="card-list">
-                    <li><strong>独立变更执行器 (<code>executor.py</code> / <code>actions.py</code> / <code>remediation.py</code>)</strong>：通过 ClusterIP 内网隔离暴露（无外网 Ingress），独享写权限 SA <code>podpond-action-executor</code>；先执行 Server-Side Dry-Run 计算带 SHA-256 摘要且 15 分钟过期的提案 Diff，获批后再二次比对 <code>targetUid</code> 与 <code>resourceVersion</code> 才落地执行与复查。</li>
-                    <li><strong>独立看门狗 (<code>watchdog.py</code>)</strong>：无 K8s API 权限，每 <code>10s</code> 巡检心跳（&gt;45s 标记 <code>STALE</code>、&gt;900s 标记 <code>OFFLINE</code>、回收到期租约并按连续失败次数 8 触发 <code>CIRCUIT_BROKEN</code>），每小时清理超出保留期（默认 30 天）的 Spill 原始日志。</li>
-                    <li><strong>独立混沌脚本 (<code>chaos-bench/</code>)</strong>：与 PodPond 主代码零依赖隔离，经显式 <code>--context</code> 校验与二次确认标记向 <code>demo-app</code> 注入可控故障用于评测。</li>
-                  </ul>
-                </div>
-              </article>
-            </div>
-          </section>
-
-          <section class="section-block" id="dev-tree">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.2 REPOSITORY ORGANIZATION</div>
-                <h2 class="section-title">代码仓库目录结构</h2>
-              </div>
-            </div>
-            <p class="table-caption"><strong>表 1：</strong>PodPond 主要源码子目录、运行环境与入口文件索引。</p>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr><th>目录路径</th><th>技术栈</th><th>主要职责与入口模块</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><code>src/</code></td><td>React 18 · TS 5.7 · Vite 6</td><td>控制台界面与状态机：<code>App.tsx</code>、7 大页面 (<code>pages/</code>)、状态管理 (<code>state/</code>)、契约客户端 (<code>services/apiClient.ts</code>)、<code>data/diagnostic-benchmark.json</code></td></tr>
-                  <tr><td><code>electron/</code></td><td>Node.js · TS · esbuild</td><td>桌面安全主进程：<code>main.ts</code>、<code>preload.ts</code>、<code>deepseek.ts</code>（DPAPI Key 池）、<code>model-relay.ts</code>（WSS）、<code>mcp.ts</code>、<code>oidc.ts</code></td></tr>
-                  <tr><td><code>src-tauri/</code></td><td>Rust 1.97.1 · Tauri 2</td><td>系统托盘侧车：<code>src/lib.rs</code> 处理 stdin/stdout 行级消息并输出可执行文件 <code>tray-sidecar.exe</code></td></tr>
-                  <tr><td><code>backend/app/</code></td><td>Python 3.12 · FastAPI</td><td>控制面与内部微组件：<code>main.py</code>、<code>routes.py</code>、<code>action_routes.py</code>、<code>worker_routes.py</code>、<code>relay.py</code>、<code>executor.py</code>、<code>watchdog.py</code>、<code>policy.py</code>、<code>tools.py</code></td></tr>
-                  <tr><td><code>backend/alembic/</code></td><td>Alembic · SQLAlchemy</td><td>数据库模式迁移：<code>0001_console_state.py</code>、<code>0002_spill_retention.py</code>、<code>0003_worker_relay_and_retention.py</code></td></tr>
-                  <tr><td><code>backend/worker-go/</code></td><td>Go 1.26.3 · Norma v0.4.4</td><td>只读诊断运行时：<code>cmd/worker/</code>、<code>worker/runtime.go</code>、<code>worker/tool.go</code>、<code>worker/delegation.go</code>、<code>worker/source.go</code></td></tr>
-                  <tr><td><code>backend/deploy/</code></td><td>Kustomize · K3s · Traefik</td><td>集群部署清单：<code>namespace.yaml</code>、<code>readonly.yaml</code>、<code>executor.yaml</code>、<code>watchdog.yaml</code>、<code>worker.yaml</code>、<code>preflight.py</code>、<code>local/Start-LocalPodPond.ps1</code></td></tr>
-                  <tr><td><code>chaos-bench/</code></td><td>Python CLI · Kubernetes</td><td>独立故障注入测试工具：<code>chaos_bench.py</code>（作用对象限定为 <code>demo-app/redis-store</code> 与 <code>podpond-chaos-oom-*</code> Job）</td></tr>
-                  <tr><td><code>scripts/</code></td><td>PowerShell · Python</td><td>本地隔离联调编排：<code>Start-RealDevEnv.ps1</code>、<code>Stop-RealDevEnv.ps1</code>、<code>launch_isolated.py</code>、<code>prom_webhook_bridge.py</code></td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="section-block" id="dev-setup">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.3 DEVELOPMENT &amp; VERIFICATION COMMANDS</div>
-                <h2 class="section-title">本地开发、实机联调与门禁验证命令</h2>
-                <p class="section-desc">前置环境版本：Node.js 22、Rust MSVC 1.97.1 + Windows SDK、Python 3.12 + <code>uv</code>、Go 1.26.3（对齐 <code>backend/worker-go/go.mod</code>）。</p>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="card">
-                <h3 class="card-title">1. 前端 Mock 模式与桌面端热开发</h3>
-                <p class="card-text">Web 预览模式默认挂载本地 <code>mockApi</code> 与 <code>mockSseEngine</code>；<code>desktop:dev</code> 将同步构建主进程及 Tauri 托盘侧车。</p>
-                <div class="code-block-wrap">
-                  <div class="code-block-header"><span>PowerShell · UI &amp; Desktop</span><button type="button" class="copy-btn">复制</button></div>
-                  <pre><code>npm ci
-# 浏览器 Mock 模式预览 (http://127.0.0.1:5173)
-npm run dev
-# Electron + Tauri 2 桌面客户端联动开发
-npm run desktop:dev</code></pre>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3 class="card-title">2. 单机 SQLite 控制面快速启动</h3>
-                <p class="card-text">无需外部 PG/Redis 即可本地验证 REST、Fast Path 去重及 SSE 游标恢复逻辑（默认集群状态为 <code>disabled</code>）。</p>
-                <div class="code-block-wrap">
-                  <div class="code-block-header"><span>PowerShell · Standalone API</span><button type="button" class="copy-btn">复制</button></div>
-                  <pre><code>cd backend
-$env:PODPOND_DATABASE_URL = 'sqlite+aiosqlite:///./podpond-local.db'
-$env:PODPOND_DEV_OPERATOR_TOKEN = 'replace-with-local-operator-token'
-$env:PODPOND_ALERTMANAGER_TOKEN = 'replace-with-dedicated-local-webhook-token'
-uv sync --locked --python 3.12
-uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers</code></pre>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3 class="card-title">3. 本机 WSL K3s 全栈真实联调</h3>
-                <p class="card-text">通过编排脚本启动 K3s <code>podpond-local</code> 环境、完整多进程组件与桌面应用；停止联调可执行 <code>npm run dev:real:stop</code>。</p>
-                <div class="code-block-wrap">
-                  <div class="code-block-header"><span>PowerShell · Local K3s Stack</span><button type="button" class="copy-btn">复制</button></div>
-                  <pre><code># 启动全栈本机实机联调（需先完成预检与部署配置）
-npm run dev:real
-
-# 或直接连接已部署实例并运行验收校验
-./backend/deploy/local/Start-LocalPodPond.ps1 -OpenDesktop
-python backend/deploy/local/verify.py</code></pre>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3 class="card-title">4. 四端静态检查、单测与打包</h3>
-                <p class="card-text">涵盖 TS 类型检查、ESLint、Vitest、Python <code>pytest</code>（可设 <code>PODPOND_TEST_NORMA_BINARY</code> 联调真 Go 二进制）、Go Test 及 Rust Cargo Test。</p>
-                <div class="code-block-wrap">
-                  <div class="code-block-header"><span>PowerShell · CI Gates &amp; Build</span><button type="button" class="copy-btn">复制</button></div>
-                  <pre><code>npm run typecheck; npm run lint; npm test -- --run
-npm run build; npm run desktop:compile
-cd backend; uv run --locked python -m pytest -q
-cd worker-go; go test ./...
-cargo test --manifest-path ../../src-tauri/Cargo.toml
-# 构建安装程序：npm run package:win</code></pre>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section class="section-block" id="dev-extend">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.4 EXTENSION GUIDELINES</div>
-                <h2 class="section-title">核心能力扩展修改路径</h2>
-                <p class="section-desc">扩展工具或集群策略时需保持前端目录契约、控制面策略边界与 Go 运行时白名单的严格同步。</p>
-              </div>
-            </div>
-            <div class="grid-2">
-              <article class="card">
-                <h3 class="card-title">路径 A：新增控制面只读工具</h3>
-                <ol class="card-list">
-                  <li>在 <code>backend/app/observations.py</code> 新增 <code>ObservationKind</code> 维度并在 <code>backend/app/cluster.py</code> 实现有界读取逻辑；于 <code>backend/app/tools.py</code> 注册进 <code>READ_TOOLS</code>（同步归入 <code>RUNNABLE</code> 集合）。</li>
-                  <li>在 <code>src/pages/ToolsPage.tsx</code> 的 <code>liveSchemas</code> 补齐参数 Schema，使前端详情页可直接触发只读检查。</li>
-                  <li>在 <code>src/components/tools/toolCatalog.ts</code> 添加对应的模拟模式元数据与中文标题。</li>
-                </ol>
-              </article>
-
-              <article class="card">
-                <h3 class="card-title">路径 B：扩展策略白名单与工作负载约束</h3>
-                <ol class="card-list">
-                  <li>更新 <code>backend/app/policy.py</code> 的 <code>WorkloadRule</code> 或挂载外部 <code>PODPOND_POLICY_FILE</code> JSON 文件，明确允许的负载别名、副本上下界（≤ 20）及内存限制范围（≤ 16384 MiB）。</li>
-                  <li>在 <code>backend/deploy/executor.yaml</code> 的 RBAC <code>Role</code> 中精确列出对应 <code>resourceNames</code>，使策略同时受限于 Kubernetes API Server 权限校验。</li>
-                </ol>
-              </article>
-
-              <article class="card">
-                <h3 class="card-title">路径 C：注册新的 Go Norma 有界工具</h3>
-                <ol class="card-list">
-                  <li>于 <code>backend/worker-go/worker/tool.go</code> 通过 <code>tool.Build(tool.Spec{...})</code> 声明关闭 <code>additionalProperties</code> 的严格 Schema 与调用频次上限。</li>
-                  <li>于 <code>backend/worker-go/worker/runtime.go</code> 加入 <code>AllowedTools</code> 与序列检查；同步在 <code>backend/app/relay.py</code> 及 <code>backend/app/worker_routes.py</code> 中对齐 <code>/complete</code> 轨迹核验规则。</li>
-                </ol>
-              </article>
-
-              <article class="card">
-                <h3 class="card-title">路径 D：挂载外部只读 MCP 服务</h3>
-                <ol class="card-list">
-                  <li>在客户端「设置 → 集群与 MCP」中添加不含 Shell 元字符的本地 <code>stdio</code> 命令，或仅限 <code>https://</code> / 本机回环 <code>http://</code> 的 MCP 端点。</li>
-                  <li><code>electron/mcp-protocol.ts</code> 与 <code>backend/app/relay.py</code> 将同时应用注解检查与 <code>MCP_MUTATION_RE</code> 过滤含修改意图的工具；Go Worker 仅可在主观测完成后经 <code>query_mcp_tool</code> 调用（≤ 2 次 / ≤ 48 KiB）。</li>
-                </ol>
-              </article>
-            </div>
-          </section>
-
-          <section class="section-block" id="dev-api">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.5 CONTROL-PLANE INTERFACE CONTRACTS</div>
-                <h2 class="section-title">REST / SSE / WebSocket 接口规范</h2>
-                <p class="section-desc">外部调用方需提供 OIDC Bearer 令牌（<code>operator</code>/<code>administrator</code>）或本地开发令牌；SSE 消息体格式为 <code>{ id, timestamp, type, payload }</code>。</p>
-              </div>
-            </div>
-            <p class="table-caption"><strong>表 2：</strong>控制面与内部组件通信端点及安全约束说明。</p>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr><th>方法 / 协议</th><th>路径端点</th><th>所属域</th><th>契约语义与校验策略</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><span class="badge badge-blue">GET</span></td><td><code>/console/snapshot</code></td><td>状态同步</td><td>拉取初始化全量投影快照（事务、Pods、事件、审计流水、Watchdog 状态、Fast Path 统计）及游标 <code>cursor</code></td></tr>
-                  <tr><td><span class="badge badge-blue">GET</span></td><td><code>/console/availability</code></td><td>状态同步</td><td>实时报告 K3s 集群就绪态（<code>ready|unavailable|disabled</code>）、桌面模型中继在线情况及可用模型表</td></tr>
-                  <tr><td><span class="badge badge-green">SSE</span></td><td><code>/events/stream?after=…</code></td><td>状态同步</td><td>支持 <code>Last-Event-ID</code> 增量续传与 <code>thread_id</code> 过滤；45s 长连接配合 10s 心跳帧，显式关闭代理缓冲 (<code>X-Accel-Buffering: no</code>)</td></tr>
-                  <tr><td><span class="badge badge-blue">GET</span></td><td><code>/threads/{id}</code> · <code>/sessions/{id}</code></td><td>状态同步</td><td>读取单事务细节，或通过 <code>read_session_history</code> 查询包含父/子事务及 Router 交互的完整上下文时间线</td></tr>
-                  <tr><td><span class="badge badge-gold">POST</span></td><td><code>/router/tasks</code></td><td>调度分发</td><td>接收排查指令 <code>{ message, contextThreadId?, thinkingLevel?, model?, attachments? }</code>（正文限 2,000 字、最多 4 附件）或最多 8 项并发 <code>objectives</code></td></tr>
-                  <tr><td><span class="badge badge-gold">POST</span></td><td><code>/threads/{id}/children</code> · <code>/cancel</code></td><td>调度分发</td><td>在指定事务下派生限定维度的只读子分析任务，或撤回尚在 <code>queued</code> 状态下的诊断队列项</td></tr>
-                  <tr><td><span class="badge badge-amber">POST</span></td><td><code>/threads/{id}/scale-proposals</code> · <code>/remediation-proposals</code></td><td>审批提案</td><td>经由隔离 Executor 调用 Server-Side Dry-Run 产出精确 YAML Diff，绑定不可变 SHA-256 摘要（15 分钟 TTL）</td></tr>
-                  <tr><td><span class="badge badge-amber">POST</span></td><td><code>/threads/{id}/approve</code> · <code>/reject</code> · <code>/hold-approval</code></td><td>审批提案</td><td>按精确 <code>proposalId</code> 触发执行、带修订指示驳回并重新生成规划，或将超时自动策略锁定为人工审核 (<code>locked_manual</code>)</td></tr>
-                  <tr><td><span class="badge badge-blue">GET/POST</span></td><td><code>/policy/authorization</code> · <code>/notifications/webhook</code></td><td>治理配置</td><td>读取/变更三档审批模式 (<code>manual</code> / <code>timeout_auto</code> / <code>full_auto</code>) 及维护外部通知 Webhook 地址</td></tr>
-                  <tr><td><span class="badge badge-blue">GET/POST</span></td><td><code>/tools</code> · <code>/tools/{toolId}/run</code></td><td>工具观测</td><td>返回 24 项目录定义与挂载 MCP 列表；允许经 <code>/run</code> 直接触发 6 类 <code>RUNNABLE</code> 集群/监控只读查询</td></tr>
-                  <tr><td><span class="badge badge-blue">GET</span></td><td><code>/spill/{refId}?cursor=…</code> · <code>/pods/{name}/logs</code></td><td>工具观测</td><td>以每页 50 行分页提取脱敏 Spill 原始日志；支持 <code>?previous=true</code> 拉取崩溃退出容器日志并记入审计</td></tr>
-                  <tr><td><span class="badge badge-blue">GET</span></td><td><code>/auth/session</code> · <code>/benchmark/live</code> · <code>/metrics</code></td><td>鉴权监控</td><td>返回操作员会话主体及角色、实时诊断性能聚合统计与标准 OpenMetrics 格式指标输出</td></tr>
-                  <tr><td><span class="badge badge-red">POST</span></td><td><code>/webhooks/alertmanager</code></td><td>告警入口</td><td>独立 Bearer 令牌鉴权，单批限 256 条 / 256 KiB Alertmanager Webhook 数据并直通 Fast Path 规则滤网</td></tr>
-                  <tr><td><span class="badge badge-green">WSS</span></td><td><code>/relay/devices</code> · <code>/session-ticket</code> · <code>WS /relay/session</code></td><td>桌面中继</td><td>注册绑定身份的桌面设备，签发 20s 一次性连接票据并维持 <code>podpond-relay-v1</code> 双向推理/模型目录/Prompt 优化/MCP 隧道</td></tr>
-                  <tr><td><span class="badge">POST</span></td><td><code>/relay/active-model</code> · <code>/optimize-prompt</code> · <code>/mcp/call</code> · <code>/v1/chat/completions</code></td><td>桌面中继</td><td>切换本地模型、发起提示词优化流、透传只读 MCP 查询，以及经内部 <code>model_relay_token</code> 访问的兼容代理接口</td></tr>
-                  <tr><td><span class="badge">INTERNAL</span></td><td><code>/internal/worker/{claim,heartbeat,observe,mcp/call,progress,complete,retry}</code></td><td>内部总线</td><td>仅接收持有 <code>worker_token</code> 的 Go Norma 进程调用；强校验租约世代 Token、观测先序条件与完整 Trace 摘要一致</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="section-block" id="dev-ci">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 2.6 CONTINUOUS INTEGRATION</div>
-                <h2 class="section-title">CI/CD 质量门禁定义</h2>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="card">
-                <h3 class="card-title">主干流水线：<code>.github/workflows/ci.yml</code></h3>
-                <ul class="card-list">
-                  <li><code>frontend-and-electron</code>（Ubuntu · Node 22）：串联 <code>typecheck</code>、<code>lint</code>、<code>npm test -- --run</code>、<code>build</code> 与 <code>desktop:compile</code>。</li>
-                  <li><code>go-worker</code>（Ubuntu · 读取 <code>backend/worker-go/go.mod</code> 锁定版本）：运行 <code>go test -count=1 ./...</code> 并编译产线 <code>podpond-worker</code>。</li>
-                  <li><code>backend</code>（Ubuntu · Python 3.12 <code>uv --locked</code> + Go）：预编译 Go 二进制到临时路径，以 <code>PODPOND_TEST_NORMA_BINARY</code> 实机拉起运行 Pytest 全套测试。</li>
-                  <li><code>rust-tray-check</code>（Windows Latest · Rust）：执行 <code>cargo test --manifest-path src-tauri/Cargo.toml</code> 校验系统托盘行协议解析与状态管理。</li>
-                </ul>
-              </div>
-              <div class="card">
-                <h3 class="card-title">文档发布流：<code>.github/workflows/pages.yml</code></h3>
-                <ul class="card-list">
-                  <li>仅在 <code>main</code> 分支涉及 <code>docs/**</code> 或流程文件更新时触发（亦支持 <code>workflow_dispatch</code> 手动部署）。</li>
-                  <li>直接采用 <code>actions/upload-pages-artifact@v3</code> 打包 <code>./docs</code>，配合 <code>docs/.nojekyll</code> 绕过静态处理器直接托管至 GitHub Pages。</li>
-                  <li>权限最小化配置（<code>contents: read</code>、<code>pages: write</code>、<code>id-token: write</code>），配合并发互斥锁避免竞态部署。</li>
-                </ul>
-              </div>
-            </div>
-          </section>
-        </section>
-
-        <!-- ================================================================ -->
-        <!-- VIEW 3: 工具边界目录、RBAC 与定量实验评测 (#benchmark)            -->
-        <!-- ================================================================ -->
-        <section class="portal-view" id="view-benchmark" data-view="benchmark" hidden>
-          <header class="doc-header section-block" id="bm-top">
-            <div class="doc-kicker">CAPABILITY BOUNDARIES &amp; EMPIRICAL EVALUATION · SECTION 03</div>
-            <h1 class="doc-title">24 项声明能力矩阵、权限模型与隔离基准评测</h1>
-            <p class="doc-abstract">
-              工具目录抽取自 <code>backend/app/tools.py</code> 与 <code>src/pages/ToolsPage.tsx</code>，严格区分控制台声明的治理目录与远端推理进程的运行时允许集合；定量性能与资源消耗对比引自 <code>src/data/diagnostic-benchmark.json</code>（实测环境：Windows AMD64 / Python 3.12.10，实测日期 2026-11-26）。
-            </p>
-          </header>
-
-          <section class="section-block" id="bm-tools">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 3.1 REGISTERED TOOL INVENTORY</div>
-                <h2 class="section-title">24 项内置能力声明与运行时边界</h2>
-                <p class="section-desc">共注册 24 个工具（模拟前端另有 4 个兼容历史映射别名）。支持按风险等级及关键字过滤检索。</p>
-              </div>
-              <span class="badge badge-blue" id="toolsCountBadge">显示 24 / 24 项</span>
-            </div>
-
-            <div class="filter-bar">
-              <input type="search" id="toolsSearchInput" class="filter-input" placeholder="检索工具 ID、作用范围、角色或 Schema 参数…" aria-label="过滤 24 项工具" />
-              <div class="chip-group" id="toolsRiskFilter" role="group" aria-label="按风险分级筛选">
-                <button type="button" class="chip-btn is-active" data-risk="all">全部 (24)</button>
-                <button type="button" class="chip-btn" data-risk="read">只读 (14)</button>
-                <button type="button" class="chip-btn" data-risk="dispatch">调度 (2)</button>
-                <button type="button" class="chip-btn" data-risk="guarded">策略校验 (3)</button>
-                <button type="button" class="chip-btn" data-risk="approval">人工审批 (5)</button>
-              </div>
-            </div>
-
-            <div class="callout is-caution" style="margin-bottom: 14px;">
-              <strong>声明目录与运行授权的区别：</strong>虽然 <code>backend/app/tools.py</code> 为完整性定义了工作区文件操作（<code>read_file</code> / <code>write_file</code> / <code>edit_file</code> / <code>run_sandbox_command</code> 等）的参数模型与风险标记，但在实际推理链路中，<strong>Go Norma Worker（<code>worker/runtime.go</code>）仅被硬编码授权访问 <code>observe_demo_app</code>（对应 6 类 K3s/Prometheus 只读检查）、<code>delegate_sre_team</code> 及只读 <code>query_mcp_tool</code></strong>，远端模型并不具备本地磁盘任意写入或宿主机终端执行能力。另外，前端离线演示目录（<code>toolCatalog.ts</code>）保留了 <code>k8s_get_pod_diagnostics</code>、<code>query_promql</code>、<code>route_followup</code> 与 <code>review_change</code> 4 个兼容映射。
-            </div>
-
-            <p class="table-caption"><strong>表 3：</strong>PodPond 24 项内置工具定义与运行时调用边界矩阵。</p>
-            <div class="table-wrap">
-              <table class="data-table" id="toolsMatrixTable">
-                <thead>
-                  <tr>
-                    <th>工具 ID 与名称</th>
-                    <th>归属与范围</th>
-                    <th>风险等级</th>
-                    <th>主体与实际运行边界</th>
-                    <th>Schema 参数及职责说明</th>
-                  </tr>
-                </thead>
-                <tbody id="toolsMatrixBody"></tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="section-block" id="bm-rbac">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 3.2 ACCESS CONTROL &amp; WATCHDOG STATE MACHINE</div>
-                <h2 class="section-title">L0–L3 分级权限矩阵与 Watchdog 状态机</h2>
-              </div>
-            </div>
-
-            <p class="table-caption"><strong>表 4：</strong>从自动只读观测到硬拒绝执行的四级 RBAC 控制策略。</p>
-            <div class="table-wrap" style="margin-bottom: 18px;">
-              <table class="data-table">
-                <thead>
-                  <tr><th>权限级别</th><th>覆盖能力与对象</th><th>控制策略</th><th>底层隔离保证机制</th></tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>L0 · 只读观测</strong></td>
-                    <td>Pod 就绪状态 / K8s 事件 / 截断日志 / 版本历史 / EndpointSlice / Prometheus 指标 / Dry-Run Diff 预览 / 只读 MCP</td>
-                    <td><span class="badge badge-green">允许只读执行</span></td>
-                    <td>经 <code>podpond-observer</code> 只读 SA 代理查询，限定 <code>demo-app</code> 命名空间与单页输出上限，Go Worker 无 K8s 凭证。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>L1 · 策略受限变更</strong></td>
-                    <td><code>k8s_scale_deployment</code>（限 1–3 副本）、受控复盘归档写入与受控目录本地草稿操作</td>
-                    <td><span class="badge badge-blue">策略校验 / 预览</span></td>
-                    <td>须通过 <code>backend/app/policy.py</code> <code>WorkloadRule</code> 数值域检查；实时变更仍须走提案校验与乐观锁比对。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>L2 · 高风险写变更 (HITL)</strong></td>
-                    <td>版本回滚 (<code>k8s_rollout_deployment</code>)、内存调整 (<code>k8s_patch_resources</code> 128–2048 MiB)、依赖恢复 (<code>recover_redis</code> 0→1)、沙箱命令行</td>
-                    <td><span class="badge badge-amber">审批后经 Executor</span></td>
-                    <td>由隔离 <code>podpond-action-executor</code> 执行 Server-Side Dry-Run 并生成不可变 Diff；自动审批模式下若模型离线则降级为人工。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>L3 · 禁止越权动作</strong></td>
-                    <td>容器 <code>exec</code>/交互式 Shell、跨命名空间删除（如 <code>kube-system</code>）、Secret 读取、MCP 写操作、非白名单资源编辑</td>
-                    <td><span class="badge badge-red">强制拦截 (DENIED)</span></td>
-                    <td>Kubernetes <code>Role</code> <code>resourceNames</code>、<code>ClusterPolicy</code>、<code>MCP_MUTATION_RE</code> 正则匹配与 Go Schema 四重拒绝。</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <p class="table-caption"><strong>Watchdog 运行监护状态机：</strong>7 项核心运行时状态定义（<code>console.py</code> 另为超 900s 无心跳节点置 <code>OFFLINE</code>，<code>mockData.ts</code> 以 <code>HEALTHY</code> 表征稳态心跳）。</p>
-            <div class="watchdog-grid" id="watchdogStatesGrid"></div>
-          </section>
-
-          <section class="section-block" id="bm-results">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 3.3 BENCHMARK METHODOLOGY &amp; EVALUATION</div>
-                <h2 class="section-title">隔离链路基准对比与实验有效性讨论</h2>
-                <p class="section-desc">测试负载：每轮 64 条混合 Alertmanager 输入（1 条真实故障 + 24 条重复告警 + 24 条越界命名空间告警 + 15 条 Watchdog 心跳），独立重复 20 轮（共计 1,280 条）。</p>
-              </div>
-            </div>
-
-            <p class="table-caption"><strong>表 5：</strong>PodPond 与无降噪单 ReAct 基线的定量指标对比（20 轮实验均值与分位统计）。</p>
-            <div class="table-wrap" style="margin-bottom: 18px;">
-              <table class="data-table">
-                <thead>
-                  <tr><th>评估指标</th><th>PodPond（四层隔离链路）</th><th>单 ReAct 基线（进程内桩）</th><th>实验解释与差异来源</th></tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>单批次平均 Token 消耗</strong></td>
-                    <td class="num-mono"><strong>144.0 tok</strong></td>
-                    <td class="num-mono">74,466.0 tok</td>
-                    <td>相对基线下降 99.81%（约 517×），主要归因于 Fast Path 拦截无效告警与 Spill 外置分页压缩。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>告警噪声过滤率</strong></td>
-                    <td class="num-mono"><strong>98.44% (1,260 / 1,280)</strong></td>
-                    <td class="num-mono">0.00% (128 次观测/批)</td>
-                    <td>每批 64 条混合告警仅放行 1 条真实目标进入模型推理；基线需针对全量条目轮询 <code>readiness</code> 与 <code>logs</code>。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>级联依赖根因识别</strong></td>
-                    <td><strong>1/1 命中（定位 redis-store）</strong></td>
-                    <td>0/1（局限于表面告警服务）</td>
-                    <td>在 <code>order-api</code> 报 5xx 且上游 <code>redis-store</code> 0 就绪场景中，拓扑提示结合多维钻取避免错误重启无状态应用。</td>
-                  </tr>
-                  <tr>
-                    <td><strong>端到端闭环耗时</strong></td>
-                    <td class="num-mono">Mean 1864.33 ms · P50 1833.24 ms · P95 2222.72 ms</td>
-                    <td class="num-mono">Mean 1051.04 ms · P95 1305.20 ms</td>
-                    <td>对照组仅运行于单进程内存 HTTP 桩；PodPond 实测统计含真实 Go 子进程冷启动、SQLite/PG 事务落盘、Dry-Run 提案审批及后置健康复查全周期。</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="grid-2" style="margin-bottom: 18px;">
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 9 · 单批次 Token 消耗规模与入口告警过滤比对比（数据来源：diagnostic-benchmark.json）">
-                  <img src="./assets/bench-efficiency.webp" alt="PodPond vs 单 ReAct Token 与降噪效率对比" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 9：成本与观测开销对比。</strong>PodPond 单批次由 74,466 tok 降为 144 tok，K8s 观测调用由每批 128 次降为 1 次。
-                </figcaption>
-              </figure>
-
-              <figure class="figure-card">
-                <div class="figure-media js-lightbox-trigger" data-caption="图 10 · 20 轮端到端延迟分布及分阶段耗时占比分解">
-                  <img src="./assets/bench-latency.webp" alt="20 轮实验端到端延迟分布图表" />
-                  <span class="figure-zoom-hint">放大查看</span>
-                </div>
-                <figcaption class="figure-caption">
-                  <strong>图 10：分阶段延迟分析（P95 2.22 s）。</strong>入站筛选均值 <code>74.73 ms</code>，提案生成均值 <code>1761.07 ms</code>（含外部进程调度），审批至复查均值 <code>74.47 ms</code>。
-                </figcaption>
-              </figure>
-            </div>
-
-            <div class="bench-samples-card" style="margin-bottom: 14px;">
-              <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px;">
-                <div>
-                  <strong style="font-size: 13.8px;">20 轮独立重复采样耗时（Alert → Health Verification）</strong>
-                  <div style="font-size: 12px; color: var(--text-muted);">直接读取自 <code>src/data/diagnostic-benchmark.json</code>（指针悬停可查看分阶段毫秒数）。</div>
-                </div>
-                <span class="badge badge-green">20 / 20 轮稳定维持 63/64 滤除</span>
-              </div>
-              <div class="samples-bars" id="benchSamplesBars" aria-label="20 轮采样端到端延迟分布柱状图"></div>
-            </div>
-
-            <details class="fold-panel" style="margin-bottom: 18px;">
-              <summary>展开 20 轮实验原始样本数值明细表（含对照组数据）</summary>
-              <div class="table-wrap" style="border: 0; border-radius: 0;">
-                <table class="data-table">
-                  <thead>
-                    <tr><th>轮次</th><th>入站筛选</th><th>告警至提案</th><th>批准至复查</th><th>端到端耗时</th><th>PodPond Token</th><th>对照组耗时</th><th>对照组 Token</th></tr>
-                  </thead>
-                  <tbody id="benchRawTableBody"></tbody>
-                </table>
-              </div>
-            </details>
-
-            <div class="callout is-note" style="margin-bottom: 18px;">
-              <strong>实验条件与有效性威胁（Threats to Validity &amp; Caveats）：</strong>
-              <ul class="card-list" style="margin-top: 6px;">
-                <li><strong>对照口径不完全对等：</strong>基线组在同进程内存桩内顺序模拟请求，未承载外部独立二进制启动与数据库落盘事务；PodPond 因此引入约 0.8s 进程隔离开销（Mean 1.86s vs 1.05s），该代价换取了凭证物理隔离。</li>
-                <li><strong>工作负载模型简化：</strong>基准脚本基于 64 条可复现混合 Alertmanager JSON 负载运行于本机回环环境，未模拟跨可用区网络抖动、真实生产万级 Pod 规模或多种未定义 CRD 的长尾故障组合。</li>
-                <li><strong>Token 差异高度依赖噪比结构：</strong>若输入流量中几乎不存在重复或非目标命名空间噪声（真实有效故障占比极高），Fast Path 贡献的降噪比重将下降，此时成本节约将主要由 Spill 日志分页机制主导。</li>
-              </ul>
-            </div>
-
-            <div class="card">
-              <h3 class="card-title">基准测试复现命令</h3>
-              <p class="card-text">在仓库根目录执行，脚本自动构建独立 Go Worker 并使用临时隔离数据库重跑 20 轮试验写回 <code>src/data/diagnostic-benchmark.json</code>。</p>
-              <div class="code-block-wrap">
-                <div class="code-block-header"><span>PowerShell · Reproduce Benchmark</span><button type="button" class="copy-btn">复制</button></div>
-                <pre><code>$benchmarkWorker = Join-Path ([System.IO.Path]::GetTempPath()) 'podpond-benchmark-worker.exe'
-Push-Location backend/worker-go
-go build -o $benchmarkWorker ./cmd/worker
-Pop-Location
-Push-Location backend
-$env:PYTHONPATH = (Get-Location).Path
-uv run --locked python tests/benchmark_diagnostic_lifecycle.py --worker $benchmarkWorker --runs 20 --output ../src/data/diagnostic-benchmark.json
-Pop-Location</code></pre>
-              </div>
-            </div>
-          </section>
-        </section>
-
-        <!-- ================================================================ -->
-        <!-- VIEW 4: 设计评审、验证路径与技术答疑 (#defense)                     -->
-        <!-- ================================================================ -->
-        <section class="portal-view" id="view-defense" data-view="defense" hidden>
-          <header class="doc-header section-block" id="def-top">
-            <div class="doc-kicker">DESIGN REVIEW &amp; TECHNICAL FAQ · SECTION 04</div>
-            <h1 class="doc-title">架构评审陈述纲要、系统验证路径与技术问答录</h1>
-            <p class="doc-abstract">
-              面向技术评审委员会、代码审计人员及后续研究者的设计说明档案。汇总系统的核心工程论断、三级可复现验证流程、v0.1.0 明确边界与局限性，以及围绕架构权衡、安全假设与性能开销的 15 项技术问题答复。
-            </p>
-          </header>
-
-          <section class="section-block" id="def-scripts">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 4.1 PRESENTATION OUTLINE &amp; CLAIMS</div>
-                <h2 class="section-title">技术汇报论证结构与关键断言</h2>
-                <p class="section-desc">按“问题界定 → 分离机制 → 变更审批 → 实验评估”组织的技术陈述结构，支持 3 分钟摘要版与 5 分钟完整版切换。</p>
-              </div>
-              <div class="subtabs-header" role="tablist" aria-label="切换陈述结构详略程度">
-                <button type="button" class="subtab-btn is-active" data-script-tab="3min" role="tab" aria-selected="true">3 分钟摘要结构</button>
-                <button type="button" class="subtab-btn" data-script-tab="5min" role="tab" aria-selected="false">5 分钟完整论述</button>
-              </div>
-            </div>
-            <div class="outline-list" id="scriptTimeline"></div>
-          </section>
-
-          <section class="section-block" id="def-demo">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 4.2 END-TO-END VERIFICATION PROTOCOL</div>
-                <h2 class="section-title">分级系统验证路径与可观测检查点</h2>
-                <p class="section-desc">依据现场网络与基础设施条件划分三级确定性验证环境，覆盖从输入规范化到变更复查的 6 项核心观测步骤。</p>
-              </div>
-            </div>
-
-            <div class="callout is-note" style="margin-bottom: 16px;">
-              <strong>三级环境降级验证协议：</strong>
-              <strong>Level 1（实机闭环）：</strong>执行 <code>./backend/deploy/local/Start-LocalPodPond.ps1 -OpenDesktop</code>，连接真实 WSL K3s 集群与加密本地模型中继。
-              <strong>Level 2（离线全状态回放）：</strong>无集群环境启动 <code>npm run dev</code>，依托内置 <code>mockApi</code> / <code>mockSseEngine</code> 验证多智能体协同画布、YAML Diff 与 Watchdog 熔断演变。
-              <strong>Level 3（静态证据归档）：</strong>在纯投影或无节点运行条件下，直接查阅本报告 <a href="#ov-gifs" data-jump-route="overview">§1.3 图 2–图 4</a> 录制迹线与 <code>v0.1.0</code> 发布附件中的原画质视频。
-            </div>
-
-            <div class="protocol-grid">
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 01</span>
-                  <strong class="protocol-title">指令增强与中继通道建立</strong>
-                </div>
-                <p class="card-text">在 Router 输入自然语言描述并触发 Prompt 优化，观测经本机 WSS 中继（<code>podpond-relay-v1</code>）返回的结构化排障指令，验证 API Key 不发送至服务端。</p>
-                <div class="protocol-note">对应模块：electron/model-relay.ts · backend/app/relay.py</div>
-              </article>
-
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 02</span>
-                  <strong class="protocol-title">分级预算调控与级联依赖揭示</strong>
-                </div>
-                <p class="card-text">切换至 <code>HIGH</code> 或 <code>ULTRA</code> 预算下发 <code>全面排查 order-api</code>，观测模型展开多维只读钻取并在输出中标示上游 <code>redis-store</code> 就绪态为 0。</p>
-                <div class="protocol-note">对应模块：backend/worker-go/worker/runtime.go · console.py</div>
-              </article>
-
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 03</span>
-                  <strong class="protocol-title">有界双子智能体并发协同学验</strong>
-                </div>
-                <p class="card-text">在右上角 Worktree 区域核查 <code>diagnostician</code> 与 <code>recovery_reviewer</code> 的并行执行时间线、无工具限制条件（<code>MaxTurns: 1</code>）及各自 Token 统计。</p>
-                <div class="protocol-note">对应模块：backend/worker-go/worker/delegation.go</div>
-              </article>
-
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 04</span>
-                  <strong class="protocol-title">Spill 原始日志分页与崩溃日志回溯</strong>
-                </div>
-                <p class="card-text">点击推理步骤内的 <code>SpillRef</code> 引用验证 50 行分页加载行为，并在集群面板测试切换 <code>--previous</code> 查看上次崩溃容器退出日志。</p>
-                <div class="protocol-note">对应模块：backend/app/cluster.py · /spill/{refId}</div>
-              </article>
-
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 05</span>
-                  <strong class="protocol-title">Server-Side Dry-Run 审查与驳回重规划</strong>
-                </div>
-                <p class="card-text">核验提案面板生成的不可变 YAML Diff；输入人工约束条件执行“驳回并补充指令”，确认重新生成后批准并完成 <code>resourceVersion</code> 乐观锁更新与健康复查。</p>
-                <div class="protocol-note">对应模块：backend/app/executor.py · actions.py</div>
-              </article>
-
-              <article class="protocol-step">
-                <div class="protocol-head">
-                  <span class="protocol-idx">Checkpoint 06</span>
-                  <strong class="protocol-title">Watchdog 状态转移与基准定量比对</strong>
-                </div>
-                <p class="card-text">在安全审计页触发熔断演练以核对 <code>LOOP_DETECTED</code> / <code>CIRCUIT_BROKEN</code> 状态回退检查点，并交叉核对实验页 20 轮采样表结果。</p>
-                <div class="protocol-note">对应模块：backend/app/watchdog.py · BenchmarkPage.tsx</div>
-              </article>
-            </div>
-          </section>
-
-          <section class="section-block" id="def-limits">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 4.3 SCOPE &amp; KNOWN LIMITATIONS</div>
-                <h2 class="section-title">v0.1.0 设计边界与已知局限性</h2>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="card">
-                <h3 class="card-title">工作负载与动作收口</h3>
-                <p class="card-text">当前默认策略（<code>backend/app/policy.py</code>）严格收口于 <code>demo-app</code> 命名空间内的 <code>order-api</code>（副本扩容 1–3、内存调节 128–2048 MiB、镜像回滚）与 <code>redis-store</code>（0→1 恢复）。尚未内建多命名空间动态发现拓扑与任意 CRD 编辑能力。</p>
-              </div>
-              <div class="card">
-                <h3 class="card-title">工作区工具与记忆库演进阶段</h3>
-                <p class="card-text">工具目录内虽包含文件读写与沙箱命令定义，但 Go Worker 运行态予以显式关闭；同时 <code>read_incident_memory</code> 仅完成契约与接口对齐，历史事故跨事务语义向量召回留待下一版本接入。</p>
-              </div>
-              <div class="card">
-                <h3 class="card-title">单机存储扩展与桌面签名状态</h3>
-                <p class="card-text">状态投射使用单 PostgreSQL 事务行锁及咨询锁确保一致性，暂未测试超大规模高并发写入场景；此外当前 <code>v0.1.0</code> NSIS 安装包仅面向 Windows x64 构建且未加购商业代码签名证书。</p>
-              </div>
-              <div class="card">
-                <h3 class="card-title">自动审批模式的模型前提</h3>
-                <p class="card-text">即使配置 <code>timeout_auto</code> 或 <code>full_auto</code>，模型仅充当二次无工具审查者而非最高权限裁判；一旦发生本地中继离线、超限或策略越界，系统无条件降级为人工阻塞确认，不提供无守卫全自动写入。</p>
-              </div>
-            </div>
-          </section>
-
-          <section class="section-block" id="def-qa">
-            <div class="section-header">
-              <div>
-                <div class="section-index">§ 4.4 ARCHITECTURE REVIEW Q&amp;A (15 ITEMS)</div>
-                <h2 class="section-title">架构评审与技术问答案例库</h2>
-                <p class="section-desc">按「设计结论 / 机制与依据 / 权衡与局限」结构梳理 15 项核心架构、安全与算法追问。</p>
-              </div>
-              <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn btn-sm" id="qaExpandAllBtn">全部展开</button>
-                <button type="button" class="btn btn-sm" id="qaCollapseAllBtn">全部收起</button>
-              </div>
-            </div>
-
-            <div class="filter-bar">
-              <input type="search" id="qaSearchInput" class="filter-input" placeholder="检索问答关键字（如：Electron、Token、Prompt Injection、Redis、K3s）…" aria-label="搜索技术 Q&amp;A" />
-              <div class="chip-group" id="qaCategoryFilter" role="group" aria-label="按主题分类筛选">
-                <button type="button" class="chip-btn is-active" data-category="all">全部 (15)</button>
-                <button type="button" class="chip-btn" data-category="架构设计">架构设计</button>
-                <button type="button" class="chip-btn" data-category="安全可控">安全可控</button>
-                <button type="button" class="chip-btn" data-category="模型与算法">模型与算法</button>
-                <button type="button" class="chip-btn" data-category="工程质量">工程质量</button>
-              </div>
-            </div>
-
-            <div class="qa-list" id="qaList"></div>
-          </section>
-        </section>
-
-        <footer class="site-footer">
-          <span>PodPond Engineering Documentation · Release v0.1.0 · MIT &amp; Third-Party Notices</span>
-          <span>Data verified against repository source &amp; diagnostic-benchmark.json (2026-11-26)</span>
-        </footer>
-      </div>
+    <!-- Center Reading Column -->
+    <main class="wiki-main" id="wikiMain">
+      <article class="wiki-article" id="wikiArticle"></article>
     </main>
+
+    <!-- Right "On this page" Column -->
+    <aside class="wiki-right-toc" aria-label="本页大纲">
+      <div class="wiki-meta-card">
+        <strong>PodPond 技术维基（中文版）</strong>
+        <div>结构对齐 DeepWiki 索引体系，全部模块路径与参数均与本机源码仓库一致。</div>
+        <div style="margin-top: 8px;">
+          <a href="https://deepwiki.com/XXXXXQ-0206/PodPond" target="_blank" rel="noopener noreferrer">参考英文源站 DeepWiki ↗</a>
+        </div>
+      </div>
+      <h2 class="on-this-page-title">本页大纲</h2>
+      <nav class="right-toc-list" id="rightTocList"></nav>
+    </aside>
   </div>
 
   <!-- Lightbox Modal -->
-  <div class="lightbox-modal" id="lightboxModal" hidden role="dialog" aria-modal="true" aria-label="图片放大检视">
+  <div class="lightbox-modal" id="lightboxModal" hidden role="dialog" aria-modal="true" aria-label="图像放大预览">
     <div class="lightbox-toolbar">
       <span id="lightboxCaption"></span>
       <div class="lightbox-controls">
-        <button type="button" class="btn btn-sm" id="lightboxPrevBtn">上一幅</button>
-        <button type="button" class="btn btn-sm" id="lightboxNextBtn">下一幅</button>
-        <button type="button" class="btn btn-sm" id="lightboxCloseBtn">关闭 (Esc)</button>
+        <button type="button" class="header-btn" id="lightboxPrevBtn">上一幅</button>
+        <button type="button" class="header-btn" id="lightboxNextBtn">下一幅</button>
+        <button type="button" class="header-btn" id="lightboxCloseBtn">关闭 (Esc)</button>
       </div>
     </div>
     <div class="lightbox-stage">
-      <img id="lightboxImage" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="图注放大预览" />
+      <img id="lightboxImage" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="图像放大预览" />
     </div>
   </div>
 
+  <script src="./wiki-data-part1.js"></script>
+  <script src="./wiki-data-part2.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
