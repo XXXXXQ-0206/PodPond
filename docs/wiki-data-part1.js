@@ -213,7 +213,7 @@ window.PODPOND_WIKI_PAGES = window.PODPOND_WIKI_PAGES || [];
       level: 1,
       sources: ['.gitignore', 'README.md', 'THIRD_PARTY_NOTICES.md'],
       bodyHtml: `
-        <p>PodPond 是一个面向 K3s 与 Kubernetes 环境设计的多智能体运维控制面，基于 Electron 45、Tauri 2、React 18、FastAPI 及 Go Norma 运行时构建。系统旨在通过确立确定性入口降噪（Fast Path）、无集群凭证的只读 Go 推理进程、本机加密模型中继、Server-Side Dry-Run Diff 审批与变更后健康核验机制，将大语言模型辅助故障定位纳入可控、可审计的工程边界内。</p>
+        <p>PodPond 是一个基于多智能体的云原生智能运维与故障自愈系统（面向 K3s 与 Kubernetes 环境），基于 Electron 45、Tauri 2、React 18、FastAPI 及 Go Norma 运行时构建。系统旨在通过确立确定性入口降噪（Fast Path）、无集群凭证的只读 Go 推理进程、本机加密模型中继、Server-Side Dry-Run Diff 审批与变更后健康核验机制，将大语言模型辅助故障定位纳入可控、可审计的工程边界内。</p>
         <hr class="wiki-divider" />
         <h2 id="sec-four-layer">四层系统架构</h2>
         <p>整个平台采用四层权限分离架构，将交互终端、控制面编排、孤立推理执行及集群底层权限做物理与凭证切分：</p>
