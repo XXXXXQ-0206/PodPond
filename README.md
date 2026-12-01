@@ -32,7 +32,7 @@
 
 > **发行与演示资产**
 > - **Windows 安装包**：前往 [Releases v0.1.0](https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0) 获取 `PodPond-0.1.0-Setup.exe`（本地通过 `npm run package:win` 可构建至 `release/podpond/`）。
-> - **产品介绍与能力演示**：在 [v0.1.0 发布页](https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0) 同步提供完整 14 页 16:9 演示文稿 `PodPond-产品介绍与能力演示.pptx` 与 6 支 2K 60fps 原片视频，亦可直接访问 [在线文档与答辩站](https://xxxxxQ-0206.github.io/PodPond/)。
+> - **产品介绍与能力演示**：在 [v0.1.0 发布页](https://github.com/XXXXXQ-0206/PodPond/releases/tag/v0.1.0) 同步提供完整 18 页 16:9 演示文稿 `PodPond-产品介绍与能力演示.pptx` 与 6 支 2K 60fps 原片视频，亦可直接访问 [在线文档与答辩站](https://xxxxxQ-0206.github.io/PodPond/)。
 
 ---
 
