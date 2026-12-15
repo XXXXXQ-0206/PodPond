@@ -74,6 +74,17 @@ async def client_for(app):
             yield client
 
 
+async def wait_for_pods(client):
+    async with asyncio.timeout(5):
+        while True:
+            response = await client.get("console/snapshot", headers=OPERATOR)
+            response.raise_for_status()
+            snapshot = response.json()
+            if snapshot["pods"]:
+                return snapshot
+            await asyncio.sleep(0.05)
+
+
 async def test_session_history_recovers_evicted_router_items_and_latest_approval(tmp_path):
     settings = config(tmp_path)
     store = Store(settings.database_url.get_secret_value())
@@ -223,11 +234,7 @@ async def test_alert_dedup_persists_across_restart_and_observes_read_only(tmp_pa
             "proposalId": "proposal-" + "0" * 32,
         })
         assert denied.status_code == 409
-        for _ in range(50):
-            snapshot = (await client.get("console/snapshot", headers=OPERATOR)).json()
-            if snapshot["pods"]:
-                break
-            await asyncio.sleep(0.05)
+        snapshot = await wait_for_pods(client)
         assert snapshot["rawAlertCount"] == 4
         assert snapshot["suppressedCount"] == 3
         assert snapshot["auditLogs"][0]["decision"] == "observed"
@@ -542,11 +549,7 @@ def test_cluster_policy_loads_override_file(tmp_path):
 async def test_pod_scoped_alert_resolves_to_deployment_and_deduplicates(tmp_path):
     settings = config(tmp_path)
     async with client_for(create_app(settings, cluster_override=FakeCluster())) as client:
-        for _ in range(30):
-            snapshot = (await client.get("console/snapshot", headers=OPERATOR)).json()
-            if snapshot["pods"]:
-                break
-            await asyncio.sleep(0.05)
+        await wait_for_pods(client)
         prom_pod_alert = {
             "status": "firing",
             "fingerprint": "prom-oom-pod-1",
@@ -584,6 +587,7 @@ async def test_pod_scoped_alert_resolves_to_deployment_and_deduplicates(tmp_path
 async def test_router_message_persists_thinking_level_attachments_and_shapes_worker_claim(tmp_path):
     settings = config(tmp_path, worker_token="w" * 32, model_relay_token="m" * 32)
     async with client_for(create_app(settings, cluster_override=FakeCluster())) as client:
+        await wait_for_pods(client)
         device = (await client.post("relay/devices", headers=OPERATOR)).json()
         await client.post("relay/claim", headers={
             **OPERATOR,

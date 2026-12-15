@@ -2,21 +2,13 @@ from time import time as current_time
 
 from app.cluster import Observation
 from app.main import create_app
-from test_console_api import FakeCluster, OPERATOR, client_for, config
+from test_console_api import FakeCluster, OPERATOR, client_for, config, wait_for_pods
 
 WORKER = {"Authorization": "Bearer " + "w" * 32}
 
 
 def worker_headers(name: str = "Norma-Team-A") -> dict:
     return {**WORKER, "X-PodPond-Worker": name}
-
-
-async def wait_for_pods(client):
-    for _ in range(40):
-        pods = (await client.get("console/snapshot", headers=OPERATOR)).json()["pods"]
-        if pods:
-            return pods
-    raise AssertionError("K3s fixture did not publish its pod")
 
 
 async def test_team_progress_is_lease_fenced_and_retry_resets_child_status(tmp_path, monkeypatch):
