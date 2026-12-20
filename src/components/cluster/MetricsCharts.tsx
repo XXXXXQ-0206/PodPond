@@ -8,15 +8,16 @@ function MiniChart({ title, values, limit, suffix, color, start, end, compact }:
   const right = 8;
   const top = 10;
   const bottom = 18;
-  const maxValue = Math.max(...values, limit ?? 0, 10) * 1.12;
+  const effectiveLimit = limit !== undefined && limit > 0 ? limit : undefined;
+  const maxValue = Math.max(...values, effectiveLimit ?? 0, 10) * 1.12;
   const points = values.map((value, index) => {
     const x = left + index / Math.max(1, values.length - 1) * (width - left - right);
     const y = top + (height - top - bottom) * (1 - value / maxValue);
     return `${x},${y}`;
   }).join(' ');
-  const overLimit = limit !== undefined && values.at(-1)! >= limit;
+  const overLimit = effectiveLimit !== undefined && values.at(-1)! >= effectiveLimit;
   const stroke = overLimit ? 'var(--danger)' : color;
-  const limitY = limit === undefined ? null : top + (height - top - bottom) * (1 - limit / maxValue);
+  const limitY = effectiveLimit === undefined ? null : top + (height - top - bottom) * (1 - effectiveLimit / maxValue);
 
   return (
     <section className="chart-panel">
@@ -46,7 +47,7 @@ export function MetricsCharts({ thread, samples, compact = false }: { thread?: T
   return <section className={compact ? 'metrics-compact' : undefined}><div className="inspector-caption"><Activity size={12} /> Prometheus 指标</div>
     <div className="metric-plots">
       {cpu.length > 0 && <MiniChart {...axis} title={compact ? 'CPU' : 'CPU 使用率'} values={cpu} limit={90} suffix="%" color="var(--accent)" />}
-      {memory.length > 0 && <MiniChart {...axis} title={compact ? '内存' : '内存工作集'} values={memory} limit={thread.metricsProfile.limitMi} suffix="MiB" color="var(--warning)" />}
+      {memory.length > 0 && <MiniChart {...axis} title={compact ? '内存' : '内存工作集'} values={memory} limit={thread.metricsProfile.limitMi > 0 ? thread.metricsProfile.limitMi : undefined} suffix="MiB" color="var(--warning)" />}
       {hasErrors
         ? <MiniChart {...axis} title="HTTP 5xx" values={errors} limit={10} suffix="%" color="var(--danger)" />
         : <div className="metric-plot-empty"><strong>HTTP 5xx</strong><span>非 HTTP 工作负载或暂无请求错误率采样</span></div>}

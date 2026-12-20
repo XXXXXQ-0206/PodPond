@@ -139,14 +139,28 @@ class Lease:
     objective: str
 
 
-def observation_trace(lease: Lease, output: dict | None, elapsed: int, spill: dict | None = None) -> dict:
+_LEASE_SCOPED_JOB_KEYS = (
+    "observed",
+    "observing",
+    "observedByKind",
+    "mcpCalls",
+    "mcpCalling",
+    "spillMeta",
+    "metricsProfile",
+    "observationStepId",
+)
+
+
+def observation_trace(
+    lease: Lease, output: dict | None, elapsed: int, spill: dict | None = None, *, namespace: str = NAMESPACE,
+) -> dict:
     observed = output is not None and not output.get("unavailable")
     step = {
         "id": uid("step-"), "role": lease.worker_id, "roleType": "worker",
         "timestamp": timestamp(), "latencyMs": elapsed, "tokens": 0,
         "thinking": observation_summary(lease.observation, output) if observed else "集群观测未取得数据。",
         "toolCall": {"name": OBSERVATION_TOOLS[lease.observation],
-                     "args": {"namespace": NAMESPACE, "deployment": lease.target},
+                     "args": {"namespace": namespace, "deployment": lease.target},
                      "output": output if output is not None else {"status": "unavailable"}},
     }
     if spill:
@@ -154,12 +168,42 @@ def observation_trace(lease: Lease, output: dict | None, elapsed: int, spill: di
     return step
 
 
+def _is_pod_ready(pod: dict) -> bool:
+    count, _, total = str(pod.get("ready", "")).partition("/")
+    return count == total and total.isdigit() and int(total) > 0
+
+
+def append_audit(
+    change: Change,
+    *,
+    actor: str,
+    thread_id: str,
+    tool: str,
+    target: str,
+    risk: str,
+    decision: str,
+    detail: str,
+    emit_thread: str | None = None,
+) -> dict:
+    audit = {
+        "id": uid("audit-"),
+        "time": timestamp(),
+        "actor": actor,
+        "thread": thread_id,
+        "tool": tool,
+        "target": target,
+        "risk": risk,
+        "decision": decision,
+        "detail": detail,
+    }
+    change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
+    change.emit("audit.appended", audit, emit_thread)
+    return audit
+
+
 def observation_summary(kind: ObservationKind, output: dict) -> str:
     if kind == "readiness" and isinstance(pods := output.get("pods"), list):
-        ready = 0
-        for pod in pods:
-            count, _, total = str(pod.get("ready", "")).partition("/")
-            ready += count == total and total.isdigit() and int(total) > 0
+        ready = sum(_is_pod_ready(pod) for pod in pods)
         return f"发现 {len(pods)} 个实例，其中 {ready} 个就绪。"
     if kind == "events" and isinstance(events := output.get("events"), list):
         warnings = sum(event.get("type") == "Warning" for event in events)
@@ -199,10 +243,7 @@ def _cascade_note(snapshot: dict, target: str, *, policy: ClusterPolicy | None =
             pod for pod in snapshot.get("pods", [])
             if pod.get("namespace") == namespace and pod.get("deployment") == dep
         ]
-        dep_ready = 0
-        for pod in dep_pods:
-            count, _, total = str(pod.get("ready", "")).partition("/")
-            dep_ready += count == total and total.isdigit() and int(total) > 0
+        dep_ready = sum(_is_pod_ready(pod) for pod in dep_pods)
         dep_active = any(
             row.get("namespace") == namespace and row.get("target") == dep
             and row.get("status") != "resolved"
@@ -243,9 +284,12 @@ def _maybe_emit_turn_summary(change: Change, turn_id: str, cascade_note: str) ->
     change.emit("router.item", item, turn_id)
 
 
-def append_running_observation(change: Change, lease: Lease, output: dict, elapsed: int, spill: dict | None) -> str:
+def append_running_observation(
+    change: Change, lease: Lease, output: dict, elapsed: int, spill: dict | None, *, namespace: str | None = None,
+) -> str:
     thread = lookup_thread(change.snapshot, lease.thread_id)
-    step = observation_trace(lease, output, elapsed, spill)
+    resolved_ns = namespace or (thread.get("namespace") if thread else None) or NAMESPACE
+    step = observation_trace(lease, output, elapsed, spill, namespace=resolved_ns)
     upsert_thread(change, {**thread, "steps": [*thread["steps"], step],
                           "durationMs": thread["durationMs"] + elapsed}, emit=False)
     change.emit("trace.step", {"threadId": lease.thread_id, "step": step}, lease.thread_id)
@@ -326,12 +370,14 @@ class Console:
             for alert in alerts:
                 resolved_target = _resolve_alert_target(alert, change.snapshot, self.policy)
                 previous = seen.get(alert.fingerprint)
+                merged_pod_alert = False
                 if previous is None:
                     matched = _match_pod_derived_alert(seen, alert, resolved_target)
                     if matched is not None:
                         _, matched_entry = matched
                         if alert.status == "firing":
                             previous = matched_entry
+                            merged_pod_alert = True
                 previous_start = previous.get("started_at") if previous else None
                 start = alert.started_at
                 stale = start is not None and previous_start is not None and start < previous_start
@@ -359,7 +405,7 @@ class Console:
                         }
                     elif previous is not None and previous_start is None and alert.fingerprint in seen:
                         del seen[alert.fingerprint]
-                elif same or (previous is not None and not previous.get("resolved")):
+                elif same or merged_pod_alert:
                     rule = "duplicate"
                     if not previous.get("resolved"):
                         if alert.fingerprint in seen:
@@ -403,7 +449,15 @@ class Console:
             change.emit("fast_path.suppressed", {
                 "rawDelta": len(alerts), "suppressedDelta": len(suppressed), "alerts": suppressed,
             })
-        return {"received": len(alerts), "suppressed": len(suppressed), "threadIds": accepted}
+        suppressed_by_rule: dict[str, int] = {}
+        for item in suppressed:
+            suppressed_by_rule[item["rule"]] = suppressed_by_rule.get(item["rule"], 0) + 1
+        return {
+            "received": len(alerts),
+            "suppressed": len(suppressed),
+            "suppressedByRule": suppressed_by_rule,
+            "threadIds": accepted,
+        }
 
     async def submit(self, objectives: list[str], actor: str, parent=None,
                      target: str | None = None, observation: ObservationKind = "readiness") -> list[str]:
@@ -484,13 +538,10 @@ class Console:
 
     async def audit_tool_read(self, tool: str, target: str, actor: str, detail: str) -> None:
         async with self.store.change() as change:
-            audit = {
-                "id": uid("audit-"), "time": timestamp(), "actor": actor,
-                "thread": "", "tool": tool, "target": f"{self.namespace}/{target}",
-                "risk": "READ_ONLY", "decision": "observed", "detail": detail,
-            }
-            change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-            change.emit("audit.appended", audit)
+            append_audit(
+                change, actor=actor, thread_id="", tool=tool, target=f"{self.namespace}/{target}",
+                risk="READ_ONLY", decision="observed", detail=detail,
+            )
 
     def _watchdog(self, change: Change, worker_id: str, status: str, action: str, *, heartbeat_epoch: float | None = None) -> dict:
         now = time()
@@ -523,15 +574,22 @@ class Console:
         previous = workers.get(worker_id, {})
         if previous.get("status") == "IDLE" and now - previous.get("heartbeat_epoch", 0) < min_interval:
             return
+        if previous.get("status") == "RUNNING" and now - previous.get("heartbeat_epoch", 0) <= 45:
+            return
         row = {
             "id": worker_id, "time": timestamp(), "worker": worker_id,
             "heartbeat": "now", "status": "IDLE",
             "loops": previous.get("loops", 0), "action": "等待事务",
         }
         # Persist steady-state IDLE heartbeats on their own row to avoid locking console_projection.
-        prev = await self.store.upsert_worker_heartbeat(worker_id, now, "IDLE", row)
-        if prev is None or prev.get("status") != "IDLE":
+        prev, updated = await self.store.upsert_worker_heartbeat(
+            worker_id, now, "IDLE", row, only_if_not_running=True,
+        )
+        if updated and (prev is None or prev.get("status") != "IDLE"):
             async with self.store.change() as change:
+                current_worker = change.state.get("workers", {}).get(worker_id)
+                if current_worker and current_worker.get("status") != "IDLE":
+                    return
                 change.snapshot["watchdogLogs"] = [
                     row, *(item for item in change.snapshot["watchdogLogs"] if item.get("worker") != worker_id)
                 ][:100]
@@ -599,15 +657,14 @@ class Console:
             if thread.get("routerTurnThreadId"):
                 updated["routerResult"] = "任务已由操作员取消。"
             upsert_thread(change, updated)
-            audit = {
-                "id": uid("audit-"), "time": timestamp(), "actor": actor,
-                "thread": thread_id, "tool": "dispatch_worker_thread",
-                "target": f"{self.namespace}/{thread['target']}", "risk": "READ_ONLY",
-                "decision": "cancelled", "detail": "取消排队中的诊断事务",
-            }
-            change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-            change.emit("audit.appended", audit, thread_id)
-            if not thread.get("routerTurnThreadId"):
+            append_audit(
+                change, actor=actor, thread_id=thread_id, tool="dispatch_worker_thread",
+                target=f"{self.namespace}/{thread['target']}", risk="READ_ONLY",
+                decision="cancelled", detail="取消排队中的诊断事务", emit_thread=thread_id,
+            )
+            if turn_id := updated.get("routerTurnThreadId"):
+                _maybe_emit_turn_summary(change, turn_id, _cascade_note(change.snapshot, thread["target"], policy=self.policy))
+            else:
                 timeline(change, thread_id, "已取消排队中的诊断任务。")
             return updated
 
@@ -628,7 +685,7 @@ class Console:
                 if thread is None:
                     continue
                 generation = uid("lease-")
-                for key in ("observed", "observing", "spillMeta", "metricsProfile", "observationStepId"):
+                for key in _LEASE_SCOPED_JOB_KEYS:
                     job.pop(key, None)
                 job.update(generation=generation, expires=now + (120 if external else LEASE_SECONDS),
                            attempts=job["attempts"] + 1, external=external, started_at=now)
@@ -697,7 +754,9 @@ class Console:
                     await change.save_spill(spill)
                     spill_meta = {"refId": spill["refId"], "totalLines": spill["totalLines"],
                                   "inlineTokens": spill["compressedTokens"], "ratio": spill["compressionRatio"]}
-                step = observation_trace(lease, result.output if result else None, elapsed, spill_meta)
+                step = observation_trace(
+                    lease, result.output if result else None, elapsed, spill_meta, namespace=self.namespace,
+                )
                 steps.append(step)
             summary = step["thinking"]
             cascade_note = _cascade_note(change.snapshot, lease.target, policy=self.policy)
@@ -733,13 +792,12 @@ class Console:
             upsert_thread(change, thread)
             if turn_id := thread.get("routerTurnThreadId"):
                 _maybe_emit_turn_summary(change, turn_id, cascade_note)
-            audit = {
-                "id": uid("audit-"), "time": timestamp(), "actor": job["actor"],
-                "thread": lease.thread_id, "tool": tool, "target": f"{self.namespace}/{lease.target}",
-                "risk": "READ_ONLY", "decision": "observed" if observed else "unavailable", "detail": summary,
-            }
-            change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-            change.emit("audit.appended", audit, lease.thread_id)
+            append_audit(
+                change, actor=job["actor"], thread_id=lease.thread_id, tool=tool,
+                target=f"{self.namespace}/{lease.target}", risk="READ_ONLY",
+                decision="observed" if observed else "unavailable", detail=summary,
+                emit_thread=lease.thread_id,
+            )
             if not thread.get("routerTurnThreadId"):
                 timeline(change, lease.thread_id, (model_summary or summary) if observed else summary)
             self._watchdog(change, lease.worker_id, "IDLE", "等待事务")
@@ -775,13 +833,15 @@ class Console:
                                    "outcome": "diagnosis_failed", "retryAt": None,
                                    **({"routerResult": message} if thread.get("routerTurnThreadId") else {}),
                                    **({"agentTeam": team} if team else {})})
-            if not thread.get("routerTurnThreadId"):
+            if turn_id := thread.get("routerTurnThreadId"):
+                _maybe_emit_turn_summary(change, turn_id, _cascade_note(change.snapshot, thread["target"], policy=self.policy))
+            else:
                 timeline(change, thread_id, message)
             self._watchdog(change, job["worker_id"], "CIRCUIT_BROKEN", f"已停止重试 {thread_id}")
             del change.state["jobs"][thread_id]
             return
         job.update(expires=0, generation=None, available_at=time() + delay, lastError=reason[:120])
-        for key in ("observed", "observing", "observedByKind", "spillMeta", "metricsProfile", "observationStepId"):
+        for key in _LEASE_SCOPED_JOB_KEYS:
             job.pop(key, None)
         upsert_thread(change, {**thread, "status": "queued", "retryAt": datetime.fromtimestamp(job['available_at'], UTC).isoformat() if delay else None,
                                **({"agentTeam": agent_team(lead_status="queued")} if job.get("external") else {})})

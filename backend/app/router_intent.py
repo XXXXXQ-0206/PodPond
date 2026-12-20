@@ -76,6 +76,14 @@ _MEMORY_RANGE = re.compile(r"\d+(?:\.\d+)?\s*(?:gi|mi|g|m)(?:b)?\s*(?:或|或者
 _ACTIVE = frozenset({"queued", "running", "pending_approval"})
 _NO_DIAGNOSIS = frozenset({"diagnosis_failed", "observation_unavailable", "verification_failed"})
 _NON_RESOURCE_TOKENS = frozenset({"read-only", "dry-run", "follow-up", "root-cause"})
+_CN_DIGITS = {"一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5",
+              "六": "6", "七": "7", "八": "8", "九": "9", "十": "10"}
+_PREVIEW_TARGET_SPECS: dict[ActionKind, tuple[str, tuple[str, ...], str]] = {
+    "scale": (SCALE_TARGET_ERROR, ("order-api",), "扩容预览"),
+    "increase_memory_limit": (MEMORY_TARGET_ERROR, ("order-api",), "内存调整预览"),
+    "rollback_image": (ROLLBACK_TARGET_ERROR, ("order-api",), "镜像回滚预览"),
+    "recover_redis": (REDIS_TARGET_ERROR, ("redis-store",), "零副本恢复预览"),
+}
 
 
 class RouterMessageRejected(ValueError):
@@ -106,6 +114,7 @@ class RouterActionPreview:
 
 def _target_inventory(
     snapshot: dict, namespace: str, policy: ClusterPolicy | None = None,
+    *, policy_aliases: dict[str, str] | None = None,
 ) -> tuple[list[dict], dict[str, str]]:
     active = policy or load_policy()
     pods = [pod for pod in snapshot["pods"] if pod.get("namespace") == namespace]
@@ -115,7 +124,7 @@ def _target_inventory(
     }
     aliases = {name.lower(): name for name in targets if name != namespace}
     aliases.update({pod["name"].lower(): pod["deployment"] for pod in pods if pod["deployment"] != namespace})
-    for alias, deployment in active.alias_map().items():
+    for alias, deployment in (policy_aliases if policy_aliases is not None else active.alias_map()).items():
         if deployment in targets:
             aliases.setdefault(alias, deployment)
     return threads, aliases
@@ -356,39 +365,39 @@ def plan_action_preview(
     kind = kinds[0]
     active = policy or load_policy()
 
+    deployments = active.deployments_for(kind)
+    default_err, default_deps, label = _PREVIEW_TARGET_SPECS[kind]
+    target_error = _target_error(default_err, deployments, default_deps, label)
+
+    desired: int | None = None
+    memory_mib: int | None = None
+    low_mib = high_mib = 0
     if kind == "scale":
-        deployments = active.deployments_for("scale")
         low, high = _scale_count_bounds(active, deployments)
-        normalized = {"一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5",
-                      "六": "6", "七": "7", "八": "8", "九": "9", "十": "10"}
-        counts = {normalized.get(match[1], match[1]) for match in _SCALE_COUNT.finditer(message)}
+        counts = {_CN_DIGITS.get(match[1], match[1]) for match in _SCALE_COUNT.finditer(message)}
         allowed_strs = {str(n) for n in range(low, high + 1)}
         if len(counts) != 1 or not counts <= allowed_strs or _ALTERNATIVE_COUNT.search(message):
             raise RouterMessageRejected(
                 SCALE_COUNT_ERROR if (low, high) == (2, 3) else f"扩容预览需要明确指定 {low} 至 {high} 个副本。"
             )
         desired = int(counts.pop())
-        target_error = _target_error(SCALE_TARGET_ERROR, deployments, ("order-api",), "扩容预览")
-        chosen = _resolved_preview_thread(
-            message, snapshot, namespace, actor=actor, context_thread_id=context_thread_id,
-            expected_targets=deployments, target_error=target_error,
-            allow_pending_thread=allow_pending_thread, policy=active,
-        )
+    elif kind == "increase_memory_limit":
+        low_mib, high_mib = _memory_bounds(active, deployments)
+        memory_mib = _parse_memory_mib(message, min_mib=low_mib, max_mib=high_mib)
+
+    chosen = _resolved_preview_thread(
+        message, snapshot, namespace, actor=actor, context_thread_id=context_thread_id,
+        expected_targets=deployments, target_error=target_error,
+        allow_pending_thread=allow_pending_thread, policy=active,
+    )
+    if kind == "scale":
+        assert desired is not None
         rule = active.rule_for(chosen["target"])
         if rule is None or not rule.min_replicas < desired <= rule.max_replicas:
             raise RouterMessageRejected(SCALE_COUNT_ERROR)
         return RouterActionPreview("scale", chosen["id"], replicas=desired, deployment=chosen["target"])
-
     if kind == "increase_memory_limit":
-        deployments = active.deployments_for("increase_memory_limit")
-        low_mib, high_mib = _memory_bounds(active, deployments)
-        memory_mib = _parse_memory_mib(message, min_mib=low_mib, max_mib=high_mib)
-        target_error = _target_error(MEMORY_TARGET_ERROR, deployments, ("order-api",), "内存调整预览")
-        chosen = _resolved_preview_thread(
-            message, snapshot, namespace, actor=actor, context_thread_id=context_thread_id,
-            expected_targets=deployments, target_error=target_error,
-            allow_pending_thread=allow_pending_thread, policy=active,
-        )
+        assert memory_mib is not None
         rule = active.rule_for(chosen["target"])
         if rule is None or not rule.min_memory_mib <= memory_mib <= rule.max_memory_mib:
             raise RouterMessageRejected(
@@ -398,25 +407,7 @@ def plan_action_preview(
         return RouterActionPreview(
             "increase_memory_limit", chosen["id"], memory_mib=memory_mib, deployment=chosen["target"],
         )
-
-    if kind == "rollback_image":
-        deployments = active.deployments_for("rollback_image")
-        target_error = _target_error(ROLLBACK_TARGET_ERROR, deployments, ("order-api",), "镜像回滚预览")
-        chosen = _resolved_preview_thread(
-            message, snapshot, namespace, actor=actor, context_thread_id=context_thread_id,
-            expected_targets=deployments, target_error=target_error,
-            allow_pending_thread=allow_pending_thread, policy=active,
-        )
-        return RouterActionPreview("rollback_image", chosen["id"], deployment=chosen["target"])
-
-    deployments = active.deployments_for("recover_redis")
-    target_error = _target_error(REDIS_TARGET_ERROR, deployments, ("redis-store",), "零副本恢复预览")
-    chosen = _resolved_preview_thread(
-        message, snapshot, namespace, actor=actor, context_thread_id=context_thread_id,
-        expected_targets=deployments, target_error=target_error,
-        allow_pending_thread=allow_pending_thread, policy=active,
-    )
-    return RouterActionPreview("recover_redis", chosen["id"], deployment=chosen["target"])
+    return RouterActionPreview(kind, chosen["id"], deployment=chosen["target"])
 
 
 def plan_scale_preview(
@@ -444,14 +435,16 @@ def plan_message(
     if _CHANGE.search(_CHANGE_HISTORY.sub("", message)):
         raise RouterMessageRejected(PREVIEW_ERROR)
     active = policy or load_policy()
-    threads, aliases = _target_inventory(snapshot, namespace, active)
+    policy_aliases = active.alias_map()
+    threads, aliases = _target_inventory(snapshot, namespace, active, policy_aliases=policy_aliases)
     session_ids = _session_ids(message)
-    for thread in threads:
-        if thread["target"] != namespace and (thread["id"] == context_thread_id or thread["id"].lower() in session_ids):
-            aliases.setdefault(thread["target"].lower(), thread["target"])
-            for alias, deployment in active.alias_map().items():
-                if deployment == thread["target"]:
-                    aliases.setdefault(alias, deployment)
+    if context_thread_id or session_ids:
+        for thread in threads:
+            if thread["target"] != namespace and (thread["id"] == context_thread_id or thread["id"].lower() in session_ids):
+                aliases.setdefault(thread["target"].lower(), thread["target"])
+                for alias, deployment in policy_aliases.items():
+                    if deployment == thread["target"]:
+                        aliases.setdefault(alias, deployment)
     targets = _target_mentions(message, aliases)
     observations = _observations(message)
     has_reference = bool(_REFERENCE.search(message))

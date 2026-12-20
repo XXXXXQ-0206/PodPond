@@ -2,6 +2,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { endpoint, isLoopback, record, text } from './control-plane-protocol';
+import { readBoundedJson } from './http-utils';
 import type { ControlPlaneConfig } from '../src/types/controlPlane';
 
 export type Fetch = (url: string, options?: RequestInit) => Promise<Response>;
@@ -18,24 +19,52 @@ export interface Tokens {
 }
 
 const timeoutMs = 12_000;
+const maxOidcJsonBytes = 512 * 1024;
 
-export async function discover(config: ControlPlaneConfig, fetch: Fetch): Promise<Discovery> {
+export class OidcAuthError extends Error {
+  constructor(readonly status: number, message = 'OIDC 令牌交换失败。') {
+    super(message);
+    this.name = 'OidcAuthError';
+  }
+}
+
+function combineSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+const readOidcJson = (response: Response) => readBoundedJson(response, maxOidcJsonBytes, {
+  sizeError: 'OIDC 响应超出大小限制。',
+});
+
+export async function discover(config: ControlPlaneConfig, fetch: Fetch, signal?: AbortSignal): Promise<Discovery> {
   const response = await fetch(config.issuer + '/.well-known/openid-configuration', {
-    redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error', credentials: 'omit', signal: combineSignal(signal),
   });
-  if (!response.ok) throw new Error('无法读取 OIDC 服务配置。');
-  const data = record(await response.json());
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('无法读取 OIDC 服务配置。');
+  }
+  const data = record(await readOidcJson(response));
   if (data.issuer !== config.issuer) throw new Error('OIDC 发行者与配置不一致。');
   const validate = (value: unknown) => endpoint(text(value, 2_048), isLoopback(config.issuer)).href;
   return { authorization: validate(data.authorization_endpoint), token: validate(data.token_endpoint) };
 }
 
-export async function exchangeTokens(url: string, form: URLSearchParams, fetch: Fetch): Promise<Tokens> {
+export async function exchangeTokens(
+  url: string, form: URLSearchParams, fetch: Fetch, signal?: AbortSignal,
+): Promise<Tokens> {
   const response = await fetch(url, {
-    method: 'POST', body: form, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs),
+    method: 'POST', body: form, redirect: 'error', credentials: 'omit', signal: combineSignal(signal),
   });
-  if (!response.ok) throw new Error('OIDC 令牌交换失败。');
-  const data = record(await response.json());
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      throw new OidcAuthError(response.status);
+    }
+    throw new Error('OIDC 令牌交换失败。');
+  }
+  const data = record(await readOidcJson(response));
   if (typeof data.token_type !== 'string' || data.token_type.toLowerCase() !== 'bearer') {
     throw new Error('身份服务未返回 Bearer 会话。');
   }
@@ -84,7 +113,7 @@ function callbackResponse(res: ServerResponse, status: number, message: string) 
 export async function authorize(
   config: ControlPlaneConfig, fetch: Fetch, open: (url: string) => Promise<void>, signal: AbortSignal,
 ): Promise<Tokens> {
-  const metadata = await discover(config, fetch);
+  const metadata = await discover(config, fetch, signal);
   const proof = pkce();
   let resolveCode!: (code: string) => void;
   let rejectCode!: (error: Error) => void;
@@ -142,7 +171,7 @@ export async function authorize(
     return await exchangeTokens(metadata.token, new URLSearchParams({
       grant_type: 'authorization_code', client_id: config.clientId, redirect_uri: redirect,
       code, code_verifier: proof.verifier,
-    }), fetch);
+    }), fetch, signal);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);

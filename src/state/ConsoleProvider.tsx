@@ -46,54 +46,86 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (loading || blocked) return;
     let disposed = false;
+    let generation = 0;
     let unsubscribe: (() => void) | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanupConnection = () => {
+      clearTimeout(retry);
+      retry = undefined;
+      const currentUnsub = unsubscribe;
+      unsubscribe = undefined;
+      currentUnsub?.();
+    };
+
+    const scheduleRetry = (gen: number) => {
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        if (disposed || gen !== generation) return;
+        void connect();
+      }, 3000);
+    };
+
     async function connect() {
+      if (disposed) return;
+      const currentGen = ++generation;
+      cleanupConnection();
       setConnection('connecting');
       try {
         const snapshot = await api.getConsoleSnapshot();
-        if (disposed) return;
+        if (disposed || currentGen !== generation) return;
         dispatch({ type: 'snapshot.replace', snapshot });
-        unsubscribe = api.subscribeStream({
+        const nextUnsub = api.subscribeStream({
           afterId: snapshot.cursor,
           onStatus: status => {
-            if (disposed) return;
+            if (disposed || currentGen !== generation) return;
             setConnection(status);
             if (status === 'disconnected' && !mock) {
-              clearTimeout(retry);
-              retry = setTimeout(() => {
-                if (disposed) return;
-                unsubscribe?.();
-                void connect();
-              }, 3000);
+              scheduleRetry(currentGen);
             }
           },
           onResync: () => {
-            if (disposed) return;
-            clearTimeout(retry);
-            unsubscribe?.();
+            if (disposed || currentGen !== generation) return;
             void connect();
           },
           onAuthExpired: () => {
-            if (disposed || !bridge) return;
-            clearTimeout(retry);
-            unsubscribe?.();
+            if (disposed || currentGen !== generation) return;
+            generation += 1;
+            cleanupConnection();
             setConnection('disconnected');
-            void bridge.getStatus().then(value => { if (!disposed) setControlPlane(value); }).catch(() => undefined);
+            if (bridge) {
+              void bridge.getStatus().then(value => { if (!disposed) setControlPlane(value); }).catch(() => undefined);
+            }
           },
         },
-          event => dispatch({ type: 'stream.event', event }));
-      } catch {
-        if (disposed) return;
+          event => {
+            if (disposed || currentGen !== generation) return;
+            dispatch({ type: 'stream.event', event });
+          });
+        if (disposed || currentGen !== generation) {
+          nextUnsub();
+          return;
+        }
+        unsubscribe = nextUnsub;
+      } catch (error) {
+        if (disposed || currentGen !== generation) return;
+        cleanupConnection();
         setConnection('disconnected');
-        retry = setTimeout(() => void connect(), 3000);
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 401 || status === 403) {
+          if (bridge) {
+            void bridge.getStatus().then(value => { if (!disposed) setControlPlane(value); }).catch(() => undefined);
+          }
+          return;
+        }
+        scheduleRetry(currentGen);
       }
     }
     void connect();
     return () => {
       disposed = true;
-      clearTimeout(retry);
-      unsubscribe?.();
+      generation += 1;
+      cleanupConnection();
       mock?.cancelAll();
     };
   }, [api, bridge, mock, runtime, loading, blocked, controlPlane?.session?.subject]);
@@ -136,10 +168,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     setAuthorizationPolicy: async (policy: AuthorizationPolicy) => {
       if (!api.setAuthorizationPolicy) throw new Error('当前环境不支持修改授权模式。');
       const saved = await api.setAuthorizationPolicy(policy);
-      dispatch({
-        type: 'stream.event',
-        event: { id: `policy-${Date.now()}`, timestamp: new Date().toISOString(), type: 'policy.updated', payload: saved },
-      });
+      dispatch({ type: 'policy.set', policy: saved });
       return saved;
     },
   }}>{children}</ConsoleContext.Provider>;

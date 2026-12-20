@@ -98,7 +98,12 @@ def create_executor_app(
                             policy=active_policy,
                         )
             default_webhook = os.environ.get("PODPOND_NOTIFY_WEBHOOK_URL", "").strip()
-            webhook_notifier = WebhookNotifier(app.state.store, default_url=default_webhook)
+            env_name = os.environ.get("PODPOND_ENVIRONMENT", "production")
+            webhook_notifier = WebhookNotifier(
+                app.state.store,
+                default_url=default_webhook,
+                allow_loopback=env_name != "production",
+            )
             runner = ScaleActionExecutor(
                 app.state.store, app.state.adapter, app.state.remediation_adapter,
                 policy=active_policy, webhook_notifier=webhook_notifier,

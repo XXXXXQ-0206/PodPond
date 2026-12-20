@@ -338,6 +338,9 @@ LEASE_BODY = {"taskId": "preflight-unleased", "leaseToken": "0" * 32}
 ROUTES = (
     ("operator", "GET", "/auth/session", None),
     ("operator", "GET", "/events/stream", None),
+    ("operator", "GET", "/benchmark/live", None),
+    ("operator", "GET", "/policy/authorization", None),
+    ("operator", "GET", "/notifications/webhook", None),
     ("operator", "POST", "/relay/session-ticket", None),
     ("alerts", "POST", "/webhooks/alertmanager", None),
     ("worker", "POST", "/internal/worker/claim", None),
@@ -347,6 +350,9 @@ ROUTES = (
     }),
     ("worker", "POST", "/internal/worker/observe", {
         **LEASE_BODY, "namespace": DEMO, "target": "order-api", "observation": "readiness",
+    }),
+    ("worker", "POST", "/internal/worker/mcp/call", {
+        **LEASE_BODY, "serverId": "mcp-probe", "toolName": "query_probe", "arguments": {},
     }),
     ("worker", "POST", "/internal/worker/complete", {
         **LEASE_BODY, "summary": "preflight", "usage": {"inputTokens": 0, "outputTokens": 0},

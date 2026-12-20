@@ -15,7 +15,36 @@ import (
 	"time"
 )
 
-const maxResponseBytes = 128 * 1024
+const (
+	maxResponseBytes = 128 * 1024
+	maxDrainBytes    = 8 * 1024
+)
+
+type HTTPStatusError struct {
+	Prefix     string
+	StatusCode int
+	Detail     string
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("%s (%d)", e.Prefix, e.StatusCode)
+	}
+	return fmt.Sprintf("%s (%d): %s", e.Prefix, e.StatusCode, e.Detail)
+}
+
+func isLeaseConflict(err error) bool {
+	var statusErr *HTTPStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict
+}
+
+func drainAndClose(body io.ReadCloser) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
+	_ = body.Close()
+}
 
 type HTTPSource struct {
 	baseURL string
@@ -36,7 +65,7 @@ func NewHTTPSource(baseURL, token string, client *http.Client) (*HTTPSource, err
 	}
 	if client == nil {
 		client = &http.Client{
-			Transport: &http.Transport{Proxy: nil},
+			Transport: newDirectTransport(),
 			Timeout:   20 * time.Second,
 		}
 	}
@@ -68,65 +97,61 @@ func (source *HTTPSource) Claim(ctx context.Context) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
 	if response.StatusCode == http.StatusNoContent {
+		drainAndClose(response.Body)
 		return nil, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, statusError("worker claim rejected", response)
+		err := statusError("worker claim rejected", response)
+		drainAndClose(response.Body)
+		return nil, err
 	}
 	var task Task
-	if err := decodeLimited(response.Body, &task); err != nil {
+	err = decodeLimited(response.Body, &task)
+	drainAndClose(response.Body)
+	if err != nil {
 		return nil, err
 	}
 	if err := task.Validate(); err != nil {
+		if taskIDPattern.MatchString(task.ID) && len(task.LeaseToken) >= 32 && len(task.LeaseToken) <= 128 {
+			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), cleanupTimeout)
+			_ = source.Retry(releaseCtx, task)
+			releaseCancel()
+		}
 		return nil, err
 	}
 	return &task, nil
 }
 
-func (source *HTTPSource) Complete(ctx context.Context, result Result) error {
-	response, err := source.request(ctx, http.MethodPost, "/api/v1/internal/worker/complete", result)
+type leasedTaskBody struct {
+	TaskID     string `json:"taskId"`
+	LeaseToken string `json:"leaseToken"`
+}
+
+func (source *HTTPSource) postStatus(ctx context.Context, path string, body any, errPrefix string, okStatuses ...int) error {
+	response, err := source.request(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusAccepted && response.StatusCode != http.StatusOK {
-		return statusError("worker result rejected", response)
+	defer drainAndClose(response.Body)
+	for _, code := range okStatuses {
+		if response.StatusCode == code {
+			return nil
+		}
 	}
-	return nil
+	return statusError(errPrefix, response)
+}
+
+func (source *HTTPSource) Complete(ctx context.Context, result Result) error {
+	return source.postStatus(ctx, "/api/v1/internal/worker/complete", result, "worker result rejected", http.StatusAccepted, http.StatusOK)
 }
 
 func (source *HTTPSource) Retry(ctx context.Context, task Task) error {
-	body := struct {
-		TaskID     string `json:"taskId"`
-		LeaseToken string `json:"leaseToken"`
-	}{TaskID: task.ID, LeaseToken: task.LeaseToken}
-	response, err := source.request(ctx, http.MethodPost, "/api/v1/internal/worker/retry", body)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusAccepted && response.StatusCode != http.StatusOK {
-		return statusError("worker retry rejected", response)
-	}
-	return nil
+	return source.postStatus(ctx, "/api/v1/internal/worker/retry", leasedTaskBody{TaskID: task.ID, LeaseToken: task.LeaseToken}, "worker retry rejected", http.StatusAccepted, http.StatusOK)
 }
 
 func (source *HTTPSource) Heartbeat(ctx context.Context, task Task) error {
-	body := struct {
-		TaskID     string `json:"taskId"`
-		LeaseToken string `json:"leaseToken"`
-	}{TaskID: task.ID, LeaseToken: task.LeaseToken}
-	response, err := source.request(ctx, http.MethodPost, "/api/v1/internal/worker/heartbeat", body)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		return statusError("worker heartbeat rejected", response)
-	}
-	return nil
+	return source.postStatus(ctx, "/api/v1/internal/worker/heartbeat", leasedTaskBody{TaskID: task.ID, LeaseToken: task.LeaseToken}, "worker heartbeat rejected", http.StatusNoContent)
 }
 
 func (source *HTTPSource) AgentProgress(ctx context.Context, task Task, update AgentUpdate) error {
@@ -139,15 +164,7 @@ func (source *HTTPSource) AgentProgress(ctx context.Context, task Task, update A
 		TotalTokens int       `json:"totalTokens,omitempty"`
 	}{TaskID: task.ID, LeaseToken: task.LeaseToken, Role: update.Role, Status: update.Status,
 		Summary: update.Summary, TotalTokens: update.TotalTokens}
-	response, err := source.request(ctx, http.MethodPost, "/api/v1/internal/worker/progress", body)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		return statusError("worker progress rejected", response)
-	}
-	return nil
+	return source.postStatus(ctx, "/api/v1/internal/worker/progress", body, "worker progress rejected", http.StatusNoContent)
 }
 
 func (source *HTTPSource) Observe(ctx context.Context, task Task, kind ObservationKind) (Observation, error) {
@@ -162,7 +179,7 @@ func (source *HTTPSource) Observe(ctx context.Context, task Task, kind Observati
 	if err != nil {
 		return Observation{}, err
 	}
-	defer response.Body.Close()
+	defer drainAndClose(response.Body)
 	if response.StatusCode != http.StatusOK {
 		return Observation{}, statusError("read-only observation rejected", response)
 	}
@@ -190,7 +207,7 @@ func (source *HTTPSource) CallMCP(
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer drainAndClose(response.Body)
 	if response.StatusCode != http.StatusOK {
 		return nil, statusError("worker MCP call rejected", response)
 	}
@@ -203,11 +220,13 @@ func (source *HTTPSource) CallMCP(
 
 func statusError(prefix string, response *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, 256))
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxDrainBytes))
 	snippet := strings.Join(strings.Fields(string(raw)), " ")
-	if snippet == "" {
-		return fmt.Errorf("%s (%d)", prefix, response.StatusCode)
+	return &HTTPStatusError{
+		Prefix:     prefix,
+		StatusCode: response.StatusCode,
+		Detail:     snippet,
 	}
-	return fmt.Errorf("%s (%d): %s", prefix, response.StatusCode, snippet)
 }
 
 func (source *HTTPSource) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
@@ -230,7 +249,7 @@ func (source *HTTPSource) request(ctx context.Context, method, path string, body
 	}
 	response, err := source.client.Do(request)
 	if err != nil {
-		return nil, errors.New("worker control-plane request failed")
+		return nil, fmt.Errorf("worker control-plane request failed: %w", err)
 	}
 	return response, nil
 }

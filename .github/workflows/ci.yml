@@ -57,4 +57,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.97.1
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+          components: clippy
+      - run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo check --manifest-path src-tauri/Cargo.toml --release

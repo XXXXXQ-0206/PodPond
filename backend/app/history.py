@@ -24,10 +24,11 @@ def _reconcile_approval(item: dict, proposals: dict[str, dict]) -> dict:
     return item
 
 
-async def read_session_history(store: Store, thread_id: str) -> dict | None:
+async def read_session_history(store: Store, thread_id: str, *, namespace: str | None = None) -> dict | None:
     state = await store.state()
     snapshot = state["snapshot"]
-    threads = [thread for thread in snapshot["threads"] if thread["namespace"] == NAMESPACE]
+    target_ns = namespace or NAMESPACE
+    threads = [thread for thread in snapshot["threads"] if thread["namespace"] == target_ns]
     thread = next((candidate for candidate in threads if candidate["id"] == thread_id), None)
     if thread is None:
         return None

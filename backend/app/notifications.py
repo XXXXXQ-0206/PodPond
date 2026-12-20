@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 import logging
+import socket
 from time import monotonic
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,25 +24,93 @@ SUPPORTED_NOTIFY_EVENTS = (
     "execution_completed",
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_BLOCKED_HOST_SUFFIXES = (
+    ".svc",
+    ".cluster.local",
+    ".internal",
+    ".local",
+    ".home.arpa",
+    ".intranet",
+    ".lan",
+)
+HostResolver = Callable[[str, int], Awaitable[list[str]]]
 
 
-def validate_webhook_url(raw_url: str) -> str:
+def _check_ip_allowed(raw_ip: IPv4Address | IPv6Address, *, allow_loopback: bool) -> None:
+    ip = raw_ip.ipv4_mapped if isinstance(raw_ip, IPv6Address) and raw_ip.ipv4_mapped is not None else raw_ip
+    if ip.is_loopback:
+        if not allow_loopback:
+            raise ValueError("Loopback notification webhooks are disabled in production")
+        return
+    if ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        raise ValueError("Notification webhook cannot target private, link-local, or reserved IP addresses")
+
+
+def validate_webhook_url(raw_url: str, *, allow_loopback: bool = True) -> str:
     value = raw_url.strip()
     if not value or len(value) > 1024 or any(c.isspace() or ord(c) < 32 for c in value):
         raise ValueError("Invalid notification webhook URL")
     parsed = urlsplit(value)
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").rstrip(".").lower()
     if not host or parsed.username or parsed.password or parsed.fragment:
         raise ValueError("Notification webhook URL must not contain credentials or fragments")
-    is_loopback = host in _LOOPBACK_HOSTS
-    if not is_loopback:
-        try:
-            is_loopback = ip_address(host).is_loopback
-        except ValueError:
-            pass
-    if parsed.scheme != "https" and not (parsed.scheme == "http" and is_loopback):
+    is_loopback = host in _LOOPBACK_HOSTS or host.endswith(".localhost")
+    parsed_ip: IPv4Address | IPv6Address | None = None
+    try:
+        parsed_ip = ip_address(host)
+    except ValueError:
+        parsed_ip = None
+
+    if parsed_ip is not None:
+        _check_ip_allowed(parsed_ip, allow_loopback=allow_loopback)
+        is_loopback = parsed_ip.is_loopback or (
+            isinstance(parsed_ip, IPv6Address)
+            and parsed_ip.ipv4_mapped is not None
+            and parsed_ip.ipv4_mapped.is_loopback
+        )
+    elif is_loopback:
+        if not allow_loopback:
+            raise ValueError("Loopback notification webhooks are disabled in production")
+    else:
+        if "." not in host or any(host.endswith(suffix) for suffix in _BLOCKED_HOST_SUFFIXES):
+            raise ValueError("Notification webhook cannot target internal or cluster-local hosts")
+
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and is_loopback and allow_loopback):
         raise ValueError("Notification webhook requires HTTPS or a loopback HTTP endpoint")
     return value
+
+
+async def _default_resolve_host(host: str, port: int) -> list[str]:
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos if info and info[4]]
+
+
+async def verify_webhook_destination(
+    url: str, *, allow_loopback: bool, resolver: HostResolver | None = None,
+) -> None:
+    validate_webhook_url(url, allow_loopback=allow_loopback)
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    try:
+        _check_ip_allowed(ip_address(host), allow_loopback=allow_loopback)
+        return
+    except ValueError:
+        pass
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    resolve = resolver or _default_resolve_host
+    try:
+        addresses = await resolve(host, port)
+    except OSError as exc:
+        raise ValueError("Unable to resolve notification webhook host") from exc
+    if not addresses:
+        raise ValueError("Unable to resolve notification webhook host")
+    for addr in addresses:
+        try:
+            resolved_ip = ip_address(addr.split("%", 1)[0])
+        except ValueError as exc:
+            raise ValueError("Notification webhook host resolved to an invalid address") from exc
+        _check_ip_allowed(resolved_ip, allow_loopback=allow_loopback)
 
 
 def mask_webhook_url(raw_url: str) -> str:
@@ -109,17 +178,34 @@ class WebhookNotifier:
         default_url: str = "",
         verify: Any = True,
         transport: httpx.AsyncBaseTransport | None = None,
+        allow_loopback: bool = True,
+        resolver: HostResolver | None = None,
     ) -> None:
         self.store = store
-        self.default_url = validate_webhook_url(default_url) if default_url else ""
+        self.allow_loopback = allow_loopback
+        self.default_url = (
+            validate_webhook_url(default_url, allow_loopback=allow_loopback) if default_url else ""
+        )
         self.verify = verify
         self.transport = transport
+        self.resolver = resolver
         self._tasks: set[asyncio.Task[None]] = set()
+
+    def _effective_url(self, saved: dict[str, Any]) -> tuple[str, bool]:
+        cleared = bool(saved.get("cleared"))
+        stored_url = str(saved.get("url") or "")
+        if stored_url:
+            return stored_url, False
+        if cleared:
+            return "", False
+        if self.default_url:
+            return self.default_url, True
+        return "", False
 
     async def public_config(self) -> dict[str, Any]:
         state = await self.store.state()
         saved = state.get("notificationWebhook") or {}
-        url = str(saved.get("url") or self.default_url or "")
+        url, using_default = self._effective_url(saved)
         events = [e for e in (saved.get("events") or SUPPORTED_NOTIFY_EVENTS) if e in SUPPORTED_NOTIFY_EVENTS]
         if not events:
             events = list(SUPPORTED_NOTIFY_EVENTS)
@@ -129,7 +215,7 @@ class WebhookNotifier:
             "enabled": bool(url) and enabled,
             "maskedUrl": mask_webhook_url(url),
             "events": events,
-            "usingEnvDefault": bool(self.default_url and not saved.get("url")),
+            "usingEnvDefault": using_default,
         }
 
     async def update_config(
@@ -143,13 +229,26 @@ class WebhookNotifier:
         selected_events = [e for e in (events or list(SUPPORTED_NOTIFY_EVENTS)) if e in SUPPORTED_NOTIFY_EVENTS]
         if not selected_events:
             selected_events = list(SUPPORTED_NOTIFY_EVENTS)
-        validated_url = validate_webhook_url(url) if (url is not None and url.strip()) else None
+        validated_url = (
+            validate_webhook_url(url, allow_loopback=self.allow_loopback)
+            if (url is not None and url.strip())
+            else None
+        )
         async with self.store.change() as change:
             prev = change.state.get("notificationWebhook") or {}
-            next_url = "" if clear_url else (validated_url if validated_url is not None else str(prev.get("url") or ""))
-            effective_url = next_url or ("" if clear_url else self.default_url)
+            if clear_url:
+                next_url = ""
+                next_cleared = True
+            elif validated_url is not None:
+                next_url = validated_url
+                next_cleared = False
+            else:
+                next_url = str(prev.get("url") or "")
+                next_cleared = bool(prev.get("cleared", False))
+            effective_url = next_url or ("" if next_cleared else self.default_url)
             record = {
                 "url": next_url,
+                "cleared": next_cleared,
                 "enabled": bool(enabled and effective_url),
                 "events": selected_events,
                 "updatedAt": timestamp(),
@@ -160,7 +259,7 @@ class WebhookNotifier:
                 "enabled": bool(effective_url and enabled),
                 "maskedUrl": mask_webhook_url(effective_url),
                 "events": selected_events,
-                "usingEnvDefault": bool(self.default_url and not next_url and not clear_url),
+                "usingEnvDefault": bool(self.default_url and not next_url and not next_cleared),
             }
             change.snapshot["notificationSettings"] = public
             change.emit("policy.updated", {"notificationSettings": public})
@@ -168,6 +267,13 @@ class WebhookNotifier:
 
     async def _post(self, url: str, payload: dict[str, Any]) -> tuple[bool, int, int, str]:
         started = monotonic()
+        try:
+            if self.transport is None or self.resolver is not None:
+                await verify_webhook_destination(url, allow_loopback=self.allow_loopback, resolver=self.resolver)
+            else:
+                validate_webhook_url(url, allow_loopback=self.allow_loopback)
+        except ValueError as exc:
+            return False, 0, round((monotonic() - started) * 1000), str(exc)
         last_status = 0
         last_detail = ""
         for attempt in range(2):
@@ -194,9 +300,13 @@ class WebhookNotifier:
     async def send_test(self) -> dict[str, Any]:
         state = await self.store.state()
         saved = state.get("notificationWebhook") or {}
-        url = str(saved.get("url") or self.default_url or "")
+        url, _ = self._effective_url(saved)
         if not url:
             raise ValueError("尚未配置出站通知 Webhook URL。")
+        if self.transport is None or self.resolver is not None:
+            await verify_webhook_destination(url, allow_loopback=self.allow_loopback, resolver=self.resolver)
+        else:
+            validate_webhook_url(url, allow_loopback=self.allow_loopback)
         payload = format_webhook_payload(
             "webhook_test",
             "PodPond 通知通道连通性测试",
@@ -223,7 +333,7 @@ class WebhookNotifier:
         try:
             state = await self.store.state()
             saved = state.get("notificationWebhook") or {}
-            url = str(saved.get("url") or self.default_url or "")
+            url, _ = self._effective_url(saved)
             if not url:
                 return
             enabled = bool(saved.get("enabled", True)) if saved else True

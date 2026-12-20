@@ -553,4 +553,250 @@ describe('relay socket', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+
+  it('validates 3-tool query_mcp_tool, blocks mutation MCP names, enforces 2-call cap, and allows post-delegation max_tokens continuations', () => {
+    const mcpToolDef = {
+      type: 'function',
+      function: {
+        name: 'query_mcp_tool',
+        description: 'Query read-only desktop MCP tools: ' + 'd'.repeat(1200),
+        parameters: {
+          type: 'object',
+          properties: {
+            serverId: { type: 'string' },
+            toolName: { type: 'string' },
+            arguments: { type: 'object' },
+          },
+          required: ['serverId', 'toolName'],
+          additionalProperties: false,
+        },
+      },
+    };
+    const mcpCall1 = {
+      id: 'call-mcp-1',
+      type: 'function' as const,
+      function: { name: 'query_mcp_tool', arguments: JSON.stringify({ serverId: 'mcp-1', toolName: 'query_promql', arguments: { q: 'up' } }) },
+    };
+    const mcpCall2 = {
+      id: 'call-mcp-2',
+      type: 'function' as const,
+      function: { name: 'query_mcp_tool', arguments: JSON.stringify({ serverId: 'mcp-1', toolName: 'list_alerts' }) },
+    };
+    const mcpCall3 = {
+      id: 'call-mcp-3',
+      type: 'function' as const,
+      function: { name: 'query_mcp_tool', arguments: JSON.stringify({ serverId: 'mcp-1', toolName: 'get_metrics' }) },
+    };
+    const mutationMcpCall = {
+      id: 'call-mcp-mut',
+      type: 'function' as const,
+      function: { name: 'query_mcp_tool', arguments: JSON.stringify({ serverId: 'mcp-1', toolName: 'deletePod' }) },
+    };
+
+    const afterObs = parseRelayClaim({
+      ...claim,
+      request: {
+        ...claim.request,
+        max_tokens: 2400,
+        tools: [teamObservationTool, teamTool, mcpToolDef],
+        messages: [
+          ...messages.slice(0, 2),
+          { role: 'assistant', tool_calls: [observationCall] },
+          { role: 'tool', tool_call_id: 'call-observation', content: '{"ready":"1/1"}' },
+        ],
+      },
+    }).request;
+    expect(afterObs.tools).toHaveLength(3);
+    expect(relayProviderBody(afterObs, { model: 'deepseek-flash', officialDeepSeek: true }).tool_choice).toBe('required');
+
+    // Valid read-only MCP call accepted; camelCase mutation rejected
+    expect(relayCompletion({
+      choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [mcpCall1] } }],
+    }, 'deepseek-flash', '', afterObs).choices[0].message.tool_calls).toEqual([mcpCall1]);
+    expect(() => relayCompletion({
+      choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [mutationMcpCall] } }],
+    }, 'deepseek-flash', '', afterObs)).toThrow();
+
+    // After 2 MCP calls, only delegate_sre_team remains allowed
+    const afterTwoMcp = parseRelayClaim({
+      ...claim,
+      request: {
+        ...claim.request,
+        max_tokens: 2400,
+        tools: [teamObservationTool, teamTool, mcpToolDef],
+        messages: [
+          ...messages.slice(0, 2),
+          { role: 'assistant', tool_calls: [observationCall] },
+          { role: 'tool', tool_call_id: 'call-observation', content: '{"ready":"1/1"}' },
+          { role: 'assistant', tool_calls: [mcpCall1] },
+          { role: 'tool', tool_call_id: 'call-mcp-1', content: '{"ok":true}' },
+          { role: 'assistant', tool_calls: [mcpCall2] },
+          { role: 'tool', tool_call_id: 'call-mcp-2', content: '{"ok":true}' },
+        ],
+      },
+    }).request;
+    expect(relayProviderBody(afterTwoMcp, { model: 'deepseek-flash', officialDeepSeek: true }).tool_choice)
+      .toEqual({ type: 'function', function: { name: 'delegate_sre_team' } });
+    expect(() => relayCompletion({
+      choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [mcpCall3] } }],
+    }, 'deepseek-flash', '', afterTwoMcp)).toThrow();
+
+    // Post-delegation max_tokens continuation up to 3 turns accepted; 4th continuation rejected
+    const baseDelegatedMessages = [
+      ...messages.slice(0, 2),
+      { role: 'assistant', tool_calls: [observationCall] },
+      { role: 'tool', tool_call_id: 'call-observation', content: '{"ready":"1/1"}' },
+      { role: 'assistant', tool_calls: [delegationCall] },
+      {
+        role: 'tool',
+        tool_call_id: 'call-team',
+        content: JSON.stringify({
+          delegations: [
+            { agent_type: 'diagnostician', result: 'ok' },
+            { agent_type: 'recovery_reviewer', result: 'ok' },
+          ],
+        }),
+      },
+    ];
+    const withThreeContinuations = parseRelayClaim({
+      ...claim,
+      request: {
+        ...claim.request,
+        tools: [teamObservationTool, teamTool, mcpToolDef],
+        messages: [
+          ...baseDelegatedMessages,
+          { role: 'assistant', content: 'part 1' },
+          { role: 'user', content: 'Continue' },
+          { role: 'assistant', content: 'part 2' },
+          { role: 'user', content: 'Continue' },
+          { role: 'assistant', content: 'part 3' },
+          { role: 'user', content: 'Continue' },
+        ],
+      },
+    }).request;
+    expect(relayProviderBody(withThreeContinuations, { model: 'deepseek-flash', officialDeepSeek: true }).tool_choice).toBe('none');
+    expect(relayCompletion({
+      choices: [{ finish_reason: 'length', message: { role: 'assistant', content: 'part 4' } }],
+    }, 'deepseek-flash', '', withThreeContinuations).choices[0].finish_reason).toBe('length');
+
+    expect(() => parseRelayClaim({
+      ...claim,
+      request: {
+        ...claim.request,
+        tools: [teamObservationTool, teamTool, mcpToolDef],
+        messages: [
+          ...baseDelegatedMessages,
+          { role: 'assistant', content: 'p1' },
+          { role: 'user', content: 'c' },
+          { role: 'assistant', content: 'p2' },
+          { role: 'user', content: 'c' },
+          { role: 'assistant', content: 'p3' },
+          { role: 'user', content: 'c' },
+          { role: 'assistant', content: 'p4' },
+          { role: 'user', content: 'c' },
+        ],
+      },
+    })).toThrow('continuation limit');
+  });
+
+  it('rejects duplicate in-flight job IDs, streams delta-only optimize frames, fits oversized Chinese results, and deduplicates catalogs', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    const controller = new AbortController();
+    const authTicket = '2'.repeat(32) + '.' + 'E'.repeat(43);
+    const frames: Array<Record<string, unknown>> = [];
+    const models = [{ id: 'deepseek-flash', label: 'deepseek-flash', provider: 'Deepseek' }];
+    let triggerCatalogPush: (() => void) | undefined;
+    let releaseJob!: () => void;
+    const jobGate = new Promise<void>(resolve => { releaseJob = resolve; });
+    let modelCalls = 0;
+
+    const model = vi.fn(async () => {
+      modelCalls += 1;
+      await jobGate;
+      return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'done' } }] };
+    });
+    const optimizePrompt = vi.fn(async (_input: unknown, _sig: AbortSignal, onDelta?: (delta: string, acc: string) => void) => {
+      onDelta?.('第一段', '第一段');
+      onDelta?.('第二段', '第一段第二段');
+      return {
+        text: '诊断结论：' + '中'.repeat(30_000),
+        model: 'deepseek-flash',
+        latencyMs: 55,
+      };
+    });
+
+    let running: Promise<void> | undefined;
+    let clientClosed!: () => void;
+    const closedPromise = new Promise<void>(resolve => { clientClosed = resolve; });
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No relay port');
+      server.on('connection', socket => {
+        socket.on('close', () => clientClosed());
+        socket.on('message', bytes => {
+          const message = JSON.parse(bytes.toString()) as Record<string, unknown>;
+          frames.push(message);
+          if (message.type === 'authenticate') {
+            socket.send(JSON.stringify({ type: 'ready' }));
+            socket.send(JSON.stringify({
+              type: 'optimize_prompt',
+              id: 'opt-big',
+              payload: { systemPrompt: 'sys', userInput: 'check', stream: true },
+            }));
+          } else if (message.type === 'optimize_prompt_result') {
+            // Trigger duplicate catalog push (must be deduplicated), then send duplicate in-flight job IDs
+            triggerCatalogPush?.();
+            socket.send(JSON.stringify({ type: 'job', job: { ...claim, id: 'dup-job' } }));
+            socket.send(JSON.stringify({ type: 'job', job: { ...claim, id: 'dup-job' } }));
+          }
+        });
+      });
+
+      running = relaySocket(
+        `http://127.0.0.1:${address.port}/api/v1`,
+        authTicket,
+        model,
+        controller.signal,
+        vi.fn(),
+        {
+          // Slow listTools must NOT block ready/message processing
+          listTools: async () => new Promise(resolve => setTimeout(() => resolve([]), 200)),
+          callTool: async () => ({ serverId: 's', toolName: 't', content: {}, isError: false, durationMs: 1 }),
+        },
+        {
+          getCatalog: async () => ({ activeModel: 'deepseek-flash', models }),
+          subscribeCatalog: listener => {
+            triggerCatalogPush = listener;
+            return () => undefined;
+          },
+          optimizePrompt,
+        },
+      );
+
+      await closedPromise;
+      releaseJob();
+      await expect(running).rejects.toThrow('Duplicate or excess relay job');
+
+      const deltaFrames = frames.filter(f => f.type === 'optimize_prompt_delta');
+      expect(deltaFrames).toEqual([
+        { type: 'optimize_prompt_delta', id: 'opt-big', delta: '第一段' },
+        { type: 'optimize_prompt_delta', id: 'opt-big', delta: '第二段' },
+      ]);
+      const optResult = frames.find(f => f.type === 'optimize_prompt_result') as {
+        ok: boolean;
+        result: { text: string };
+      };
+      expect(optResult.ok).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(optResult), 'utf8')).toBeLessThanOrEqual(64 * 1024);
+      expect(optResult.result.text.length).toBeGreaterThan(10_000);
+      expect(frames.filter(f => f.type === 'model_catalog')).toHaveLength(1);
+      expect(modelCalls).toBe(1);
+    } finally {
+      releaseJob();
+      controller.abort();
+      await running?.catch(() => undefined);
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 });

@@ -32,7 +32,38 @@ type RelaySession = { send: Send } | { connect: Connect };
 type RelayResult = { response: unknown } | { error: 'provider_unavailable' };
 const socketProtocol = 'podpond-relay-v1';
 const maxCompletionBytes = 64 * 1024;
+const maxBufferedDeltaBytes = 256 * 1024;
 let privateTrust: string[] | undefined;
+
+function fitOptimizeResultToFrame(id: string, result: PromptOptimizeResult): PromptOptimizeResult | null {
+  const makeFrame = (candidate: PromptOptimizeResult) => JSON.stringify({
+    type: 'optimize_prompt_result',
+    id,
+    ok: true,
+    result: candidate,
+  });
+  if (Buffer.byteLength(makeFrame(result), 'utf8') <= maxCompletionBytes) return result;
+  let lo = 0;
+  let hi = result.text.length;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = { ...result, text: result.text.slice(0, mid) };
+    if (Buffer.byteLength(makeFrame(candidate), 'utf8') <= maxCompletionBytes) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (best <= 0) return null;
+  let cut = best;
+  if (cut > 0 && cut < result.text.length) {
+    const code = result.text.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  }
+  return { ...result, text: result.text.slice(0, cut) };
+}
 
 async function relayResult(raw: Record<string, unknown>, runModel: RunRelayModel, signal: AbortSignal,
   onBusy: () => void): Promise<RelayResult> {
@@ -89,10 +120,13 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
   const queue: unknown[] = [];
   const pendingAcks = new Map<string, { resolve: () => void; reject: (err: Error) => void }>();
   const runningTasks = new Set<Promise<void>>();
+  const inFlightJobIds = new Set<string>();
   const runningMcpCalls = new Set<Promise<void>>();
   const runningOptimizes = new Set<Promise<void>>();
+  const runningBackground = new Set<Promise<void>>();
   let unsubscribeMcp: (() => void) | undefined;
   let unsubscribeCatalog: (() => void) | undefined;
+  let lastCatalogSignature = '';
   let inFlightCount = 0;
   let hasReadyError = false;
   let cleanClose = false;
@@ -242,15 +276,16 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
           input,
           AbortSignal.any([active, AbortSignal.timeout(120_000)]),
           streamDeltas
-            ? (delta, accumulated) => {
-                if (!active.aborted) {
-                  sendFrame({ type: 'optimize_prompt_delta', id, delta, accumulated });
+            ? delta => {
+                if (!active.aborted && delta && socket.bufferedAmount < maxBufferedDeltaBytes) {
+                  sendFrame({ type: 'optimize_prompt_delta', id, delta });
                 }
               }
             : undefined,
         );
         if (!active.aborted) {
-          const sent = sendFrame({ type: 'optimize_prompt_result', id, ok: true, result });
+          const fitted = fitOptimizeResultToFrame(id, result);
+          const sent = fitted ? sendFrame({ type: 'optimize_prompt_result', id, ok: true, result: fitted }) : false;
           if (!sent) {
             sendFrame({ type: 'optimize_prompt_result', id, ok: false, error: 'Optimized prompt exceeded size limit' });
           }
@@ -274,7 +309,10 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
   function dispatchJob(rawJob: Record<string, unknown>) {
     const id = identifier(rawJob.id);
     const leaseToken = identifier(rawJob.leaseToken);
-    if (pendingAcks.has(id) || runningTasks.size >= 6) throw new Error('Duplicate or excess relay job');
+    if (inFlightJobIds.has(id) || pendingAcks.has(id) || runningTasks.size >= 6) {
+      throw new Error('Duplicate or excess relay job');
+    }
+    inFlightJobIds.add(id);
     let entered = false;
     const task = Promise.resolve().then(async () => {
       try {
@@ -304,6 +342,7 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
       } catch {
         closed.abort();
       } finally {
+        inFlightJobIds.delete(id);
         if (entered) inFlightCount = Math.max(0, inFlightCount - 1);
         runningTasks.delete(task);
         if (!active.aborted) updateWorkingStatus();
@@ -312,26 +351,42 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
     runningTasks.add(task);
   }
 
+  function trackBackground(work: () => Promise<void>) {
+    const task = Promise.resolve().then(work).catch(() => undefined).finally(() => {
+      runningBackground.delete(task);
+    });
+    runningBackground.add(task);
+  }
+
+  function sendCatalogIfChanged(catalog: RelayCatalog) {
+    if (active.aborted) return;
+    const payload = { type: 'model_catalog', activeModel: catalog.activeModel, models: catalog.models.slice(0, 64) };
+    const signature = JSON.stringify(payload);
+    if (signature === lastCatalogSignature) return;
+    lastCatalogSignature = signature;
+    sendFrame(payload);
+  }
+
   try {
     if (record(await read(12_000)).type !== 'ready') throw new Error('Model relay authentication rejected');
     status('ready');
     if (mcp) {
-      const initialTools = await mcp.listTools().catch(() => []);
-      if (!active.aborted) sendFrame({ type: 'mcp_tools', tools: sanitizeTools(initialTools) });
       unsubscribeMcp = mcp.subscribe?.(tools => {
         if (!active.aborted) sendFrame({ type: 'mcp_tools', tools: sanitizeTools(tools) });
+      });
+      trackBackground(async () => {
+        const initialTools = await mcp.listTools().catch(() => []);
+        if (!active.aborted) sendFrame({ type: 'mcp_tools', tools: sanitizeTools(initialTools) });
       });
     }
     const pushCatalog = async () => {
       if (!modelSync?.getCatalog || active.aborted) return;
       const catalog = await modelSync.getCatalog().catch(() => null);
-      if (catalog && !active.aborted) {
-        sendFrame({ type: 'model_catalog', activeModel: catalog.activeModel, models: catalog.models.slice(0, 64) });
-      }
+      if (catalog && !active.aborted) sendCatalogIfChanged(catalog);
     };
     if (modelSync?.getCatalog) {
-      await pushCatalog();
-      unsubscribeCatalog = modelSync.subscribeCatalog?.(() => { void pushCatalog(); });
+      unsubscribeCatalog = modelSync.subscribeCatalog?.(() => { trackBackground(pushCatalog); });
+      trackBackground(pushCatalog);
     }
     while (!active.aborted) {
       const message = record(await read());
@@ -339,10 +394,10 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
       if (message.type === 'set_active_model' && typeof message.model === 'string') {
         const nextModel = message.model.trim();
         if (nextModel && modelSync?.setActiveModel) {
-          const updated = await modelSync.setActiveModel(nextModel).catch(() => null);
-          if (updated && !active.aborted) {
-            sendFrame({ type: 'model_catalog', activeModel: updated.activeModel, models: updated.models.slice(0, 64) });
-          }
+          trackBackground(async () => {
+            const updated = await modelSync.setActiveModel!(nextModel).catch(() => null);
+            if (updated && !active.aborted) sendCatalogIfChanged(updated);
+          });
         }
         continue;
       }
@@ -364,7 +419,7 @@ export async function relaySocket(apiUrl: string, ticket: string, runModel: RunR
     unsubscribeCatalog?.();
     active.removeEventListener('abort', terminate);
     terminate();
-    await Promise.allSettled([...runningTasks, ...runningMcpCalls, ...runningOptimizes]);
+    await Promise.allSettled([...runningTasks, ...runningMcpCalls, ...runningOptimizes, ...runningBackground]);
   }
 }
 

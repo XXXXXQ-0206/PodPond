@@ -80,6 +80,7 @@ def create_app(
                     if configured_settings.notify_webhook_url else ""
                 ),
                 verify=upstream_verify,
+                allow_loopback=configured_settings.environment != "production",
             )
             stack.push_async_callback(webhook_notifier.close)
             app.state.webhook_notifier = webhook_notifier
@@ -126,10 +127,34 @@ def create_app(
                         await asyncio.sleep(15)
 
                 async def worker() -> None:
-                    subscription = notifier.subscribe() if notifier else None
+                    subscription = None
+                    if notifier:
+                        try:
+                            subscription = notifier.subscribe()
+                        except Exception as exc:
+                            logger.warning("Redis worker subscription init failed (%s)", type(exc).__name__)
                     wake = None
                     worker_id = "Observer-" + uuid4().hex[:8]
                     next_heartbeat = 0.0
+
+                    async def _safe_heartbeat() -> None:
+                        nonlocal next_heartbeat
+                        if asyncio.get_running_loop().time() < next_heartbeat:
+                            return
+                        try:
+                            await instance.worker_heartbeat(worker_id)
+                        except Exception as exc:
+                            logger.warning("Read-only worker heartbeat failed (%s)", type(exc).__name__)
+                        next_heartbeat = asyncio.get_running_loop().time() + 15
+
+                    async def _safe_close_subscription(sub) -> None:
+                        if sub is None:
+                            return
+                        try:
+                            await sub.aclose()
+                        except Exception as exc:
+                            logger.warning("Redis worker subscription close failed (%s)", type(exc).__name__)
+
                     try:
                         while True:
                             if subscription and wake is None:
@@ -141,30 +166,36 @@ def create_app(
                             except Exception as exc:
                                 logger.warning("Read-only worker failed (%s)", type(exc).__name__)
                             if wake is None:
-                                if asyncio.get_running_loop().time() >= next_heartbeat:
-                                    await instance.worker_heartbeat(worker_id)
-                                    next_heartbeat = asyncio.get_running_loop().time() + 15
+                                await _safe_heartbeat()
                                 await asyncio.sleep(1)
+                                if notifier and subscription is None:
+                                    try:
+                                        subscription = notifier.subscribe()
+                                    except Exception:
+                                        subscription = None
                                 continue
                             done, _ = await asyncio.wait({wake}, timeout=5)
-                            if not done and asyncio.get_running_loop().time() >= next_heartbeat:
-                                await instance.worker_heartbeat(worker_id)
-                                next_heartbeat = asyncio.get_running_loop().time() + 15
+                            if not done:
+                                await _safe_heartbeat()
                             if done:
                                 try:
                                     wake.result()
                                 except Exception:
                                     logger.warning("Redis worker subscription unavailable")
-                                    await subscription.aclose()
+                                    await _safe_close_subscription(subscription)
+                                    subscription = None
                                     await asyncio.sleep(1)
-                                    subscription = notifier.subscribe() if notifier else None
+                                    if notifier:
+                                        try:
+                                            subscription = notifier.subscribe()
+                                        except Exception:
+                                            subscription = None
                                 wake = None
                     finally:
                         if wake:
                             wake.cancel()
                             await asyncio.gather(wake, return_exceptions=True)
-                        if subscription:
-                            await subscription.aclose()
+                        await _safe_close_subscription(subscription)
 
                 checks["cluster"] = cluster_ready
                 tasks.append(asyncio.create_task(refresh()))
@@ -211,7 +242,7 @@ def create_app(
             path = request.url.path
             if path not in {"/health/live", "/health/ready", "/metrics"}:
                 route = request.scope.get("route")
-                template = getattr(route, "path", path)
+                template = getattr(route, "path", None) or "__unmatched__"
                 app.state.metrics.record_http(request.method, template, status_code, monotonic() - started)
 
     @app.get("/metrics", include_in_schema=False)

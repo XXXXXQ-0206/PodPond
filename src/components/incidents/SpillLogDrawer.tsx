@@ -7,19 +7,20 @@ import { Button } from '../shared/Button';
 import { useModalFocus } from '../shared/useModalFocus';
 
 export function SpillLogDrawer({ refId, api, onClose }: { refId: string; api: SuperAIOpsApi; onClose: () => void }) {
-  const [trail, setTrail] = useState<(string | undefined)[]>([undefined]);
+  const [pager, setPager] = useState<{ refId: string; trail: (string | undefined)[] }>({ refId, trail: [undefined] });
   const [spill, setSpill] = useState<SpillLogPage | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const dialog = useModalFocus(onClose);
   const logViewport = useRef<HTMLDivElement>(null);
+  const trail = pager.refId === refId ? pager.trail : [undefined];
   const cursor = trail.at(-1);
 
   function changePage(nextTrail: (string | undefined)[]) {
     logViewport.current?.focus();
     if (logViewport.current) logViewport.current.scrollTop = 0;
     setSpill(null);
-    setTrail(nextTrail);
+    setPager({ refId, trail: nextTrail });
   }
 
   useEffect(() => {

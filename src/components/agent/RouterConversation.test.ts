@@ -386,3 +386,115 @@ it('supports switching permission mode, thinking level with mascot logo, and att
     vi.unstubAllGlobals();
   }
 });
+
+it('gates order-api task-group ProposalForm on API support and does not hijack native textarea undo after manual edits or submit', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.clear();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const resolvedOrderTask = {
+    ...structuredClone(initialSnapshot.threads[0]),
+    id: 'T-order-done',
+    target: 'order-api',
+    status: 'resolved' as const,
+    outcome: undefined,
+    pendingApproval: null,
+    routerTurnThreadId: 'T-order-done',
+    routerResult: '诊断完成',
+  };
+  const snapshot = {
+    ...structuredClone(initialSnapshot),
+    capabilities: { scaleApproval: true, remediationApproval: true, normaWorker: true },
+    threads: [resolvedOrderTask],
+    routerTimeline: [{
+      id: 'turn-1',
+      kind: 'message' as const,
+      role: 'user' as const,
+      timestamp: '22:02:00.000',
+      text: '排查 order-api',
+      threadId: 'T-order-done',
+      threadIds: ['T-order-done'],
+    }],
+  };
+  const submitRouterTasks = vi.fn().mockResolvedValue({ threadIds: ['T-new'] });
+  const api = {
+    submitRouterTasks,
+    createDiagnosticTask: vi.fn(),
+    getConsoleSnapshot: vi.fn(),
+    getThread: vi.fn(),
+    getSessionHistory: vi.fn(),
+    getPodLogs: vi.fn(),
+    subscribeStream: vi.fn(() => () => undefined),
+    approveAction: vi.fn(),
+    rejectAndReplan: vi.fn(),
+    getSpillLog: vi.fn(),
+  };
+  const context: ConsoleContextValue = {
+    api,
+    state: createInitialState(snapshot),
+    isMock: false,
+    connection: 'connected',
+    controlPlane: undefined,
+    setControlPlane: vi.fn(),
+    page: 'agent',
+    setPage: vi.fn(),
+    selectThread: vi.fn(),
+    runWatchdogDrill: vi.fn(),
+    approve: vi.fn(),
+    rejectAndReplan: vi.fn(),
+  };
+
+  try {
+    await act(async () => root.render(createElement(ConsoleContext.Provider, { value: context },
+      createElement(RouterConversation, {
+        location: null, onScope: vi.fn(), onOpenWorker: vi.fn(), onOpenIncident: vi.fn(),
+        onOpenSession: vi.fn(), workerNames: new Map(),
+      }))));
+
+    expect(host.querySelector('.router-proposal-form')).toBeNull();
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('#router-draft')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    async function type(val: string) {
+      await act(async () => {
+        setValue.call(textarea, val);
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    await type('/');
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(textarea.value).toBe('全面排查 order-api');
+
+    await type('全面排查 order-api 内存泄漏细节');
+    let undoEvent!: KeyboardEvent;
+    await act(async () => {
+      undoEvent = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      textarea.dispatchEvent(undoEvent);
+    });
+    expect(undoEvent.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe('全面排查 order-api 内存泄漏细节');
+
+    await type('/');
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(submitRouterTasks).toHaveBeenCalledTimes(1);
+    expect(textarea.value).toBe('');
+    let postSubmitUndo!: KeyboardEvent;
+    await act(async () => {
+      postSubmitUndo = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      textarea.dispatchEvent(postSubmitUndo);
+    });
+    expect(postSubmitUndo.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe('');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

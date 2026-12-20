@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,6 +10,23 @@ import (
 
 	"github.com/Autumn-27/norma/llm"
 )
+
+func newDirectTransport() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.Proxy = nil
+		return tr
+	}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
 
 type ModelScopedProvider interface {
 	WithModel(model string) llm.Provider
@@ -76,11 +94,12 @@ func NewRelayProvider(baseURL, bearer, model string) (llm.Provider, error) {
 		(parsed.Scheme != "https" && !(parsed.Scheme == "http" && parsed.Hostname() == "127.0.0.1")) {
 		return nil, errors.New("model relay URL must use HTTPS or loopback HTTP")
 	}
-	transport := &http.Transport{Proxy: nil}
+	cleanBaseURL := strings.TrimRight(baseURL, "/")
+	transport := newDirectTransport()
 	client := &http.Client{Transport: transport, Timeout: 90 * time.Second, CheckRedirect: refuseRedirect}
 	provider, err := llm.NewProvider(llm.Config{
 		Format:               llm.FormatOpenAI,
-		BaseURL:              baseURL,
+		BaseURL:              cleanBaseURL,
 		APIKey:               bearer,
 		Model:                model,
 		HTTPClient:           client,
@@ -95,7 +114,7 @@ func NewRelayProvider(baseURL, bearer, model string) (llm.Provider, error) {
 	return &relayProvider{
 		Provider:  provider,
 		transport: transport,
-		baseURL:   baseURL,
+		baseURL:   cleanBaseURL,
 		bearer:    bearer,
 		model:     model,
 	}, nil

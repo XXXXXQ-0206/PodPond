@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.cluster import Observation, ResourceNotFound
 from app.console import (
-    Lease, OBSERVATION_TOOLS, ObservationKind, append_running_observation, lookup_thread, timeline, uid, upsert_thread,
+    Lease, OBSERVATION_TOOLS, ObservationKind, append_audit, append_running_observation, lookup_thread, timeline, uid,
+    upsert_thread,
 )
 from app.policy import ClusterPolicy, load_policy
 from app.relay import MAX_DRILLDOWN_OBSERVATIONS, bounded_evidence, clean_text, internal_auth
@@ -91,7 +92,7 @@ class CompletedTask(LeasedTask):
     summary: str = Field(min_length=1, max_length=12_000)
     usage: WorkerUsage
     suggestion: SuggestedRepair | None = None
-    trace: list[NormaTraceEvent] = Field(min_length=3, max_length=7)
+    trace: list[NormaTraceEvent] = Field(min_length=3, max_length=11)
     agentTeam: list[AgentReport] = Field(default_factory=list, max_length=2)
 
 
@@ -166,6 +167,14 @@ async def claim(request: Request) -> dict | Response:
     return payload
 
 
+async def _release_mcp_slot(instance, thread_id: str, generation: str) -> None:
+    async with instance.store.change() as change:
+        current = change.state["jobs"].get(thread_id)
+        if current and current.get("generation") == generation:
+            current["mcpCalling"] = max(0, int(current.get("mcpCalling", 0)) - 1)
+            change.touch()
+
+
 @router.post("/mcp/call")
 async def worker_mcp_call(request: Request, task: WorkerMcpCall) -> dict:
     internal_auth(request, request.app.state.settings.worker_token)
@@ -179,9 +188,16 @@ async def worker_mcp_call(request: Request, task: WorkerMcpCall) -> dict:
         if not job.get("observed"):
             raise HTTPException(409, "Primary observation is required before MCP calls")
         existing = job.get("mcpCalls", [])
-        if len(existing) >= 2:
+        in_flight = int(job.get("mcpCalling", 0))
+        if len(existing) + in_flight >= 2:
             raise HTTPException(409, "Worker MCP call limit exceeded for this lease")
-    result = await relay.call_mcp_tool(task.serverId, task.toolName, task.arguments)
+        job["mcpCalling"] = in_flight + 1
+        change.touch()
+    try:
+        result = await relay.call_mcp_tool(task.serverId, task.toolName, task.arguments)
+    except BaseException:
+        await asyncio.shield(_release_mcp_slot(instance, lease.thread_id, lease.generation))
+        raise
     safe_args = bounded_evidence(task.arguments)
     safe_output = bounded_evidence({
         "serverId": result["serverId"],
@@ -190,51 +206,55 @@ async def worker_mcp_call(request: Request, task: WorkerMcpCall) -> dict:
         "content": result["content"],
         "isError": result["isError"],
     })
+    quota_exceeded = False
     async with instance.store.change() as change:
         _, job = _lease(change.state, task, worker_id)
-        job.setdefault("mcpCalls", []).append({
-            "serverId": task.serverId,
-            "toolName": task.toolName,
-            "arguments": safe_args,
-            "output": safe_output,
-        })
-        thread = lookup_thread(change.snapshot, lease.thread_id)
-        if thread is not None:
-            step = {
-                "id": uid("step-"),
-                "role": lease.worker_id,
-                "roleType": "worker",
-                "timestamp": timestamp(),
-                "latencyMs": result["durationMs"],
-                "tokens": 0,
-                "thinking": f"MCP 只读查询 {result['serverName']}/{task.toolName} 完成。",
-                "toolCall": {
-                    "id": uid("mcp-"),
-                    "name": f"mcp:{result['serverName']}:{task.toolName}",
-                    "risk": "READ_ONLY",
-                    "args": safe_args,
-                    "output": safe_output,
-                },
-            }
-            upsert_thread(change, {
-                **thread,
-                "steps": [*thread["steps"], step],
-                "durationMs": thread["durationMs"] + result["durationMs"],
-            }, emit=False)
-            change.emit("trace.step", {"threadId": lease.thread_id, "step": step}, lease.thread_id)
-        audit = {
-            "id": uid("audit-"),
-            "time": timestamp(),
-            "actor": lease.worker_id,
-            "thread": lease.thread_id,
-            "tool": f"mcp:{task.serverId}:{task.toolName}",
-            "target": f"{instance.namespace}/{lease.target}",
-            "risk": "READ_ONLY",
-            "decision": "observed" if not result["isError"] else "unavailable",
-            "detail": f"Worker MCP 查询 {result['serverName']}/{task.toolName}",
-        }
-        change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-        change.emit("audit.appended", audit, lease.thread_id)
+        job["mcpCalling"] = max(0, int(job.get("mcpCalling", 0)) - 1)
+        existing = job.setdefault("mcpCalls", [])
+        if len(existing) >= 2:
+            change.touch()
+            quota_exceeded = True
+        else:
+            existing.append({
+                "serverId": task.serverId,
+                "toolName": task.toolName,
+                "arguments": safe_args,
+                "output": safe_output,
+            })
+            thread = lookup_thread(change.snapshot, lease.thread_id)
+            if thread is not None:
+                step = {
+                    "id": uid("step-"),
+                    "role": lease.worker_id,
+                    "roleType": "worker",
+                    "timestamp": timestamp(),
+                    "latencyMs": result["durationMs"],
+                    "tokens": 0,
+                    "thinking": f"MCP 只读查询 {result['serverName']}/{task.toolName} 完成。",
+                    "toolCall": {
+                        "id": uid("mcp-"),
+                        "name": f"mcp:{result['serverName']}:{task.toolName}",
+                        "risk": "READ_ONLY",
+                        "args": safe_args,
+                        "output": safe_output,
+                    },
+                }
+                upsert_thread(change, {
+                    **thread,
+                    "steps": [*thread["steps"], step],
+                    "durationMs": thread["durationMs"] + result["durationMs"],
+                }, emit=False)
+                change.emit("trace.step", {"threadId": lease.thread_id, "step": step}, lease.thread_id)
+            append_audit(
+                change, actor=lease.worker_id, thread_id=lease.thread_id,
+                tool=f"mcp:{task.serverId}:{task.toolName}",
+                target=f"{instance.namespace}/{lease.target}", risk="READ_ONLY",
+                decision="observed" if not result["isError"] else "unavailable",
+                detail=f"Worker MCP 查询 {result['serverName']}/{task.toolName}",
+                emit_thread=lease.thread_id,
+            )
+    if quota_exceeded:
+        raise HTTPException(409, "Worker MCP call limit exceeded for this lease")
     return safe_output
 
 
@@ -281,16 +301,23 @@ async def observe(request: Request, task: ObserveTask) -> dict:
         lease.thread_id, lease.generation, lease.worker_id, lease.target,
         task.observation, lease.attempts, lease.objective,
     )
+    async def _clear_observing() -> None:
+        async with instance.store.change() as change:
+            current = change.state["jobs"].get(lease.thread_id)
+            if current and current.get("generation") == lease.generation:
+                current["observing"] = False
+                change.touch()
+
     try:
         async with asyncio.timeout(15):
             evidence = await instance.collect(scoped_lease, metric_timeout=3)
     except ResourceNotFound:
         evidence = Observation({"unavailable": f"目标在 {policy.namespace} 中不存在"}, [])
+    except asyncio.CancelledError:
+        await asyncio.shield(_clear_observing())
+        raise
     except Exception:
-        async with instance.store.change() as change:
-            if current := change.state["jobs"].get(lease.thread_id):
-                current["observing"] = False
-                change.touch()
+        await _clear_observing()
         raise HTTPException(503, "Observation temporarily unavailable") from None
     output = bounded_evidence(evidence.output)
     elapsed = round((monotonic() - started) * 1000)
@@ -313,7 +340,9 @@ async def observe(request: Request, task: ObserveTask) -> dict:
         if evidence.metrics_profile:
             job["metricsProfile"] = evidence.metrics_profile
         job["observing"] = False
-        step_id = append_running_observation(change, scoped_lease, output, elapsed, spill_meta)
+        step_id = append_running_observation(
+            change, scoped_lease, output, elapsed, spill_meta, namespace=policy.namespace,
+        )
         if task.observation == lease.observation or "observationStepId" not in job:
             job["observationStepId"] = step_id
     return result
@@ -445,11 +474,15 @@ async def complete(request: Request, task: CompletedTask) -> dict:
 
     result = Observation(evidence["output"], merged_refs[:100], metrics_profile=job.get("metricsProfile"))
     elapsed = max(0, round((time() - job.get("started_at", time())) * 1000))
+    normalized_team = [
+        {**report.model_dump(), "summary": clean_text(report.summary.strip(), 4_000)}
+        for report in task.agentTeam
+    ]
     if not await instance.finish(
         lease, result, elapsed, model_summary=cleaned_summary,
         tokens=task.usage.inputTokens + task.usage.outputTokens,
         execution_trace=execution_trace,
-        external_agent_team=[report.model_dump() for report in task.agentTeam],
+        external_agent_team=normalized_team,
     ):
         raise HTTPException(409, "Worker lease is no longer current")
     suggestion = task.suggestion

@@ -75,10 +75,17 @@ export function PromptOptimizerSettings() {
   const templateCustomized = !isDefaultOptimizerPrompt(draft.optimizerPrompt) || !isDefaultOptimizerFewShot(draft.optimizerFewShot);
 
   function save() {
-    const stored = saveOptimizerSettings(draft);
-    baselineRef.current = stored;
-    setDraft(stored);
-    setStatusMessage({ text: '已保存提示词优化设置。' });
+    try {
+      const stored = saveOptimizerSettings(draft);
+      baselineRef.current = stored;
+      setDraft(stored);
+      setStatusMessage({ text: '已保存提示词优化设置。' });
+    } catch (cause) {
+      setStatusMessage({
+        text: cause instanceof Error ? cause.message : '保存失败，请检查浏览器存储空间后重试。',
+        error: true,
+      });
+    }
   }
 
   function discard() {

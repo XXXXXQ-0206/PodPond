@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 
@@ -87,20 +87,23 @@ func (state *teamObservation) recordKind(kind ObservationKind, value Observation
 	state.mu.Unlock()
 }
 
-func (state *teamObservation) claimDelegation() (any, error) {
+func (state *teamObservation) claimDelegation() (Observation, []teamEvidence, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if !state.ready {
-		return nil, errors.New("the assigned Kubernetes observation is required")
+		return Observation{}, nil, errors.New("the assigned Kubernetes observation is required")
 	}
 	if state.used {
-		return nil, errors.New("the assigned diagnostic team can only run once")
+		return Observation{}, nil, errors.New("the assigned diagnostic team can only run once")
 	}
 	state.used = true
-	if len(state.records) > 1 {
-		return map[string]any{"observations": append([]teamEvidence(nil), state.records...)}, nil
+	primary := Observation{
+		Output:      state.value.Output,
+		ResourceRef: append([]string(nil), state.value.ResourceRef...),
+		SpillRef:    state.value.SpillRef,
 	}
-	return state.value, nil
+	records := append([]teamEvidence(nil), state.records...)
+	return primary, records, nil
 }
 
 func (state *teamObservation) recordReports(reports []AgentReport) {
@@ -178,14 +181,14 @@ func (item *delegationTool) Call(ctx context.Context, raw json.RawMessage, _ *to
 	if item.reporter == nil {
 		return delegationFailure("progress_reporter_unavailable", "The control plane does not support diagnostic-team progress."), nil
 	}
-	var input delegationInput
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
+	input, err := decodeStrictJSON[delegationInput](raw, "unexpected trailing delegation input")
+	if err != nil {
+		if err.Error() == "unexpected trailing delegation input" {
+			return delegationFailure("invalid_team_size", "The delegation request must contain exactly two agent tasks."), nil
+		}
 		return delegationFailure("invalid_request", "The delegation request was invalid."), nil
 	}
-	var trailing any
-	if decoder.Decode(&trailing) != io.EOF || len(input.Delegations) != 2 {
+	if len(input.Delegations) != 2 {
 		return delegationFailure("invalid_team_size", "The delegation request must contain exactly two agent tasks."), nil
 	}
 	requests := make(map[AgentRole]delegationRequest, 2)
@@ -203,19 +206,13 @@ func (item *delegationTool) Call(ctx context.Context, raw json.RawMessage, _ *to
 	if len(requests) != 2 {
 		return delegationFailure("missing_agent_role", "Both assigned agent roles are required."), nil
 	}
-	evidence, err := item.state.claimDelegation()
+	primary, records, err := item.state.claimDelegation()
 	if err != nil {
 		return delegationFailure("assigned_observation_unavailable", "The assigned observation is unavailable for team analysis."), nil
 	}
-	evidenceJSON, err := json.Marshal(evidence)
+	evidenceJSON, err := compactChildEvidence(primary, records, maxChildEvidenceBytes)
 	if err != nil {
 		return delegationFailure("assigned_observation_exceeded_limit", "The assigned observation could not be encoded for team analysis."), nil
-	}
-	if len(evidenceJSON) > maxChildEvidenceBytes {
-		evidenceJSON, err = json.Marshal(item.state.value)
-		if err != nil || len(evidenceJSON) > maxChildEvidenceBytes {
-			return delegationFailure("assigned_observation_exceeded_limit", "The assigned observation exceeded the team context limit."), nil
-		}
 	}
 	for _, role := range []AgentRole{Diagnostician, RecoveryReviewer} {
 		if err := item.reporter.AgentProgress(ctx, item.task, AgentUpdate{Role: role, Status: "running"}); err != nil {
@@ -307,11 +304,14 @@ func runChildAgent(ctx context.Context, provider llm.Provider, role AgentRole, p
 	}
 	report := AgentReport{Role: role}
 	var usage llm.Usage
+	var textBuf strings.Builder
 	for event, err := range harness.Query(ctx, query, harness.QueryDeps{}) {
 		if err != nil {
 			return report, err
 		}
 		switch event.Kind {
+		case harness.KindText:
+			textBuf.WriteString(event.Text)
 		case harness.KindUsage:
 			if event.Usage != nil {
 				usage = *event.Usage
@@ -323,7 +323,11 @@ func runChildAgent(ctx context.Context, provider llm.Provider, role AgentRole, p
 			if event.Terminal.Err != nil {
 				return report, event.Terminal.Err
 			}
-			report.Summary = strings.TrimSpace(event.Terminal.Text)
+			if assembled := strings.TrimSpace(textBuf.String()); assembled != "" {
+				report.Summary = assembled
+			} else {
+				report.Summary = strings.TrimSpace(event.Terminal.Text)
+			}
 			if usage == (llm.Usage{}) {
 				usage = event.Terminal.Usage
 			}
@@ -334,6 +338,241 @@ func runChildAgent(ctx context.Context, provider llm.Provider, role AgentRole, p
 	}
 	report.Usage = Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
 	return report, nil
+}
+
+type compactionBudget struct {
+	maxStrRunes int
+	maxSlice    int
+	maxMapKeys  int
+	maxDepth    int
+}
+
+var priorityEvidenceKeys = map[string]int{
+	"status":            1,
+	"phase":             2,
+	"ready":             3,
+	"unavailable":       4,
+	"error":             5,
+	"reason":            6,
+	"message":           7,
+	"oomKilled":         8,
+	"restartCount":      9,
+	"replicas":          10,
+	"availableReplicas": 11,
+	"conditions":        12,
+	"summary":           13,
+	"namespace":         14,
+	"target":            15,
+	"kind":              16,
+	"pods":              17,
+	"events":            18,
+	"containers":        19,
+	"logs":              20,
+}
+
+func compactChildEvidence(primary Observation, records []teamEvidence, limit int) ([]byte, error) {
+	var fullPayload any = primary
+	if len(records) > 1 {
+		fullPayload = map[string]any{"observations": records}
+	}
+	fullJSON, err := json.Marshal(fullPayload)
+	if err != nil {
+		return nil, err
+	}
+	if len(fullJSON) <= limit {
+		return fullJSON, nil
+	}
+	originalBytes := len(fullJSON)
+
+	var extraSummaries []map[string]any
+	if len(records) > 1 {
+		for _, rec := range records[1:] {
+			extraSummaries = append(extraSummaries, map[string]any{
+				"observation":  rec.Kind,
+				"resourceRefs": compactStrings(rec.ResourceRef, 8, 96),
+				"outputKeys":   sortedLimitedMapKeys(rec.Output, 12),
+			})
+		}
+		// If primary alone plus lightweight summaries of additional drilldown observations fits, return it.
+		primaryJSON, primaryErr := json.Marshal(primary)
+		if primaryErr == nil && len(primaryJSON) <= limit {
+			candidate := map[string]any{
+				"output":                 primary.Output,
+				"resourceRefs":           primary.ResourceRef,
+				"additionalObservations": extraSummaries,
+				"truncated":              true,
+				"truncationNotice":       fmt.Sprintf("Drilldown evidence compacted from %d bytes to fit the %d-byte team context limit.", originalBytes, limit),
+			}
+			if primary.SpillRef != "" {
+				candidate["spillRef"] = primary.SpillRef
+			}
+			if encoded, err := json.Marshal(candidate); err == nil && len(encoded) <= limit {
+				return encoded, nil
+			}
+			return primaryJSON, nil
+		}
+	}
+
+	// Normalize primary.Output via JSON round-trip so typed slices/structs become standard JSON values.
+	var normalizedOutput any
+	if primaryOutJSON, err := json.Marshal(primary.Output); err == nil {
+		_ = json.Unmarshal(primaryOutJSON, &normalizedOutput)
+	}
+	outputMap, _ := normalizedOutput.(map[string]any)
+	notice := fmt.Sprintf("Observation evidence compacted from %d bytes to fit the %d-byte team context limit.", originalBytes, limit)
+
+	budgets := []compactionBudget{
+		{maxStrRunes: 400, maxSlice: 20, maxMapKeys: 32, maxDepth: 5},
+		{maxStrRunes: 200, maxSlice: 10, maxMapKeys: 24, maxDepth: 4},
+		{maxStrRunes: 100, maxSlice: 5, maxMapKeys: 16, maxDepth: 3},
+		{maxStrRunes: 48, maxSlice: 3, maxMapKeys: 12, maxDepth: 2},
+	}
+	for _, budget := range budgets {
+		compacted := compactJSONValue(normalizedOutput, budget, 0)
+		candidate := map[string]any{
+			"output":           compacted,
+			"resourceRefs":     compactStrings(primary.ResourceRef, budget.maxSlice, 128),
+			"truncated":        true,
+			"truncationNotice": notice,
+		}
+		if primary.SpillRef != "" {
+			candidate["spillRef"] = truncateRunes(primary.SpillRef, 128)
+		}
+		if len(extraSummaries) > 0 {
+			candidate["additionalObservations"] = extraSummaries
+		}
+		if encoded, err := json.Marshal(candidate); err == nil && len(encoded) <= limit {
+			return encoded, nil
+		}
+		delete(candidate, "additionalObservations")
+		if encoded, err := json.Marshal(candidate); err == nil && len(encoded) <= limit {
+			return encoded, nil
+		}
+	}
+
+	// Final guaranteed-bounded structured summary fallback.
+	summaryOutput := make(map[string]any)
+	if outputMap != nil {
+		keys := sortedMapKeys(outputMap)
+		scalarCount := 0
+		for _, k := range keys {
+			if scalarCount >= 12 {
+				break
+			}
+			switch v := outputMap[k].(type) {
+			case string:
+				summaryOutput[truncateRunes(k, 64)] = truncateRunesWithEllipsis(v, 64)
+				scalarCount++
+			case float64, bool:
+				summaryOutput[truncateRunes(k, 64)] = v
+				scalarCount++
+			}
+		}
+		summaryOutput["_outputKeys"] = sortedLimitedMapKeys(primary.Output, 16)
+	}
+	for _, refCap := range []int{16, 4, 0} {
+		fallback := map[string]any{
+			"output":           summaryOutput,
+			"resourceRefs":     compactStrings(primary.ResourceRef, refCap, 64),
+			"truncated":        true,
+			"truncationNotice": notice,
+		}
+		if primary.SpillRef != "" {
+			fallback["spillRef"] = truncateRunes(primary.SpillRef, 128)
+		}
+		if encoded, err := json.Marshal(fallback); err == nil && len(encoded) <= limit {
+			return encoded, nil
+		}
+	}
+	minimal := map[string]any{
+		"output":           map[string]any{"_truncated": true},
+		"resourceRefs":     []string{},
+		"truncated":        true,
+		"truncationNotice": truncateRunes(notice, 256),
+	}
+	return json.Marshal(minimal)
+}
+
+func compactJSONValue(value any, budget compactionBudget, depth int) any {
+	switch typed := value.(type) {
+	case string:
+		return truncateRunesWithEllipsis(typed, budget.maxStrRunes)
+	case []any:
+		if depth >= budget.maxDepth {
+			return fmt.Sprintf("[%d items omitted]", len(typed))
+		}
+		kept := min(len(typed), budget.maxSlice)
+		out := make([]any, 0, kept+1)
+		for i := 0; i < kept; i++ {
+			out = append(out, compactJSONValue(typed[i], budget, depth+1))
+		}
+		if len(typed) > kept {
+			out = append(out, fmt.Sprintf("... (%d more items omitted)", len(typed)-kept))
+		}
+		return out
+	case map[string]any:
+		if depth >= budget.maxDepth {
+			return map[string]any{"_truncated": true, "_keyCount": len(typed)}
+		}
+		keys := sortedMapKeys(typed)
+		kept := min(len(keys), budget.maxMapKeys)
+		out := make(map[string]any, kept+1)
+		for _, k := range keys[:kept] {
+			out[truncateRunes(k, 80)] = compactJSONValue(typed[k], budget, depth+1)
+		}
+		if len(keys) > kept {
+			out["_omittedKeys"] = len(keys) - kept
+		}
+		return out
+	default:
+		return typed
+	}
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi, okI := priorityEvidenceKeys[keys[i]]
+		pj, okJ := priorityEvidenceKeys[keys[j]]
+		if okI && okJ && pi != pj {
+			return pi < pj
+		}
+		if okI != okJ {
+			return okI
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+func sortedLimitedMapKeys(m map[string]any, limit int) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := sortedMapKeys(m)
+	if len(keys) > limit {
+		keys = keys[:limit]
+	}
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = truncateRunes(k, 64)
+	}
+	return out
+}
+
+func compactStrings(items []string, maxItems, maxRunes int) []string {
+	if len(items) == 0 || maxItems <= 0 {
+		return []string{}
+	}
+	kept := min(len(items), maxItems)
+	out := make([]string, kept)
+	for i := 0; i < kept; i++ {
+		out[i] = truncateRunesWithEllipsis(items[i], maxRunes)
+	}
+	return out
 }
 
 var _ tool.CoreTool = (*delegationTool)(nil)

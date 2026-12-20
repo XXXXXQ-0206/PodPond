@@ -105,12 +105,12 @@ class AlertPayload(BaseModel):
     fingerprint: str | None = Field(default=None, max_length=128)
     startsAt: str = Field(default="", max_length=64)
 
-    def normalized(self) -> Alert:
+    def normalized(self, default_target: str = NAMESPACE) -> Alert:
         labels = self.labels
         namespace = labels.get("namespace", "")
         explicit = next((labels[key] for key in ("deployment", "workload") if valid_name(labels.get(key, ""))), "")
         pod_target = labels.get("pod", "") if not explicit and valid_name(labels.get("pod", "")) else ""
-        target = explicit or pod_target or NAMESPACE
+        target = explicit or pod_target or default_target
         name = labels.get("alertname", "UnknownAlert")[:120]
         fingerprint = hashlib.sha256(json.dumps(
             [namespace, name, target, self.fingerprint or sorted(labels.items())],
@@ -337,12 +337,19 @@ async def stream(
         heartbeat = loop.time() + 10
         notifier = store.notifier
         metrics = getattr(request.app.state, "metrics", None)
-        if metrics:
-            metrics.inc_sse()
-        subscription = notifier.subscribe() if notifier else None
+        subscription = None
         wake = None
-        yield ": connected\n\n"
+        sse_counted = False
         try:
+            if metrics:
+                metrics.inc_sse()
+                sse_counted = True
+            if notifier:
+                try:
+                    subscription = notifier.subscribe()
+                except Exception:
+                    subscription = None
+            yield ": connected\n\n"
             while loop.time() < deadline and not await request.is_disconnected():
                 if subscription and wake is None:
                     wake = asyncio.create_task(anext(subscription))
@@ -362,20 +369,26 @@ async def stream(
                         try:
                             wake.result()
                         except Exception:
-                            await subscription.aclose()
+                            try:
+                                await subscription.aclose()
+                            except Exception:
+                                pass
                             subscription = None
                         wake = None
                 if loop.time() >= heartbeat:
                     heartbeat = loop.time() + 10
                     yield ": heartbeat\n\n"
         finally:
-            if metrics:
+            if metrics and sse_counted:
                 metrics.dec_sse()
             if wake:
                 wake.cancel()
                 await asyncio.gather(wake, return_exceptions=True)
             if subscription:
-                await subscription.aclose()
+                try:
+                    await subscription.aclose()
+                except Exception:
+                    pass
 
     return StreamingResponse(publish(), media_type="text/event-stream", headers={
         "Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no",
@@ -392,7 +405,8 @@ async def thread(request: Request, thread_id: Identifier, _: Authenticated) -> d
 
 @router.get("/sessions/{session_id}")
 async def session_history(request: Request, response: Response, session_id: Identifier, _: Authenticated) -> dict:
-    history = await read_session_history(console(request).store, session_id)
+    instance = console(request)
+    history = await read_session_history(instance.store, session_id, namespace=instance.namespace)
     if history is None:
         raise HTTPException(404, "Session not found")
     response.headers["Cache-Control"] = "no-store"
@@ -542,9 +556,11 @@ async def webhook(request: Request) -> dict:
         payload = AlertBatch.model_validate_json(raw)
     except ValidationError:
         raise HTTPException(422, "Invalid Alertmanager payload") from None
-    normalized = [item.normalized() for item in payload.alerts]
-    outcome = await console(request).accept(normalized)
+    instance = console(request)
+    normalized = [item.normalized(default_target=instance.namespace) for item in payload.alerts]
+    outcome = await instance.accept(normalized)
+    suppressed_by_rule = outcome.pop("suppressedByRule", {})
     if metrics := getattr(request.app.state, "metrics", None):
-        suppressed_snapshot = (await console(request).store.snapshot()).get("suppressedAlerts", [])[:outcome["suppressed"]]
-        metrics.record_alerts(outcome["received"], [row["rule"] for row in suppressed_snapshot])
+        suppressed_rules = [rule for rule, count in suppressed_by_rule.items() for _ in range(int(count))]
+        metrics.record_alerts(outcome["received"], suppressed_rules)
     return outcome

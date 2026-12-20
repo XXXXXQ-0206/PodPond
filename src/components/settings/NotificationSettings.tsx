@@ -41,12 +41,29 @@ export function NotificationSettings() {
     return () => { active = false; };
   }, [api, isMock]);
 
+  const snapshotConfigured = snapshotConfig?.configured;
+  const snapshotEnabled = snapshotConfig?.enabled;
+  const snapshotMaskedUrl = snapshotConfig?.maskedUrl;
+  const snapshotUsingEnvDefault = snapshotConfig?.usingEnvDefault;
+  const snapshotEventsKey = snapshotConfig?.events.join(',');
+
   useEffect(() => {
-    if (!snapshotConfig) return;
-    setConfig(snapshotConfig);
-    setEnabled(snapshotConfig.enabled);
-    setEvents(snapshotConfig.events);
-  }, [snapshotConfig]);
+    if (snapshotConfigured === undefined || snapshotEnabled === undefined || snapshotMaskedUrl === undefined || snapshotEventsKey === undefined) {
+      return;
+    }
+    const nextEvents = snapshotEventsKey
+      ? (snapshotEventsKey.split(',') as NotifyEventName[])
+      : EVENT_OPTIONS.map(item => item.id);
+    setConfig({
+      configured: snapshotConfigured,
+      enabled: snapshotEnabled,
+      maskedUrl: snapshotMaskedUrl,
+      events: nextEvents,
+      ...(snapshotUsingEnvDefault !== undefined ? { usingEnvDefault: snapshotUsingEnvDefault } : {}),
+    });
+    setEnabled(snapshotEnabled);
+    setEvents(nextEvents);
+  }, [snapshotConfigured, snapshotEnabled, snapshotMaskedUrl, snapshotUsingEnvDefault, snapshotEventsKey]);
 
   if (isMock || !api.setNotificationWebhook) {
     return (
@@ -192,7 +209,7 @@ export function NotificationSettings() {
             <p>每次发送测试通知或更新配置均记入系统只读审计。</p>
           </div>
           <div className="settings-actions">
-            {config.configured && !config.usingEnvDefault && (
+            {config.configured && (
               <Button type="button" variant="danger" disabled={busy} icon={<Trash2 size={13} />}
                 onClick={() => void save(true)}>清除</Button>
             )}

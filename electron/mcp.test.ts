@@ -32,7 +32,24 @@ describe('MCP protocol guardrails', () => {
   it('enforces read-only tool invocation guardrails', () => {
     expect(() => assertReadOnlyMcpTool('list_pods', { annotations: { readOnlyHint: true } })).not.toThrow();
     expect(() => assertReadOnlyMcpTool('query_range')).not.toThrow();
+    expect(() => assertReadOnlyMcpTool('getOffset')).not.toThrow();
+    expect(() => assertReadOnlyMcpTool('readOutput')).not.toThrow();
+    expect(() => assertReadOnlyMcpTool('k8s.getPodMetrics')).not.toThrow();
+    expect(() => assertReadOnlyMcpTool('prom:queryRange')).not.toThrow();
     expect(() => assertReadOnlyMcpTool('delete_pod')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('deletePod')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('execCommand')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('executeCommand')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('run_cmd')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('runCmd')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('writeFile')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('ScaleDeployment')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('runCommand')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('k8s.runCommand')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('k8s.delete')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('pod/exec')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('fs:apply')).toThrow('只读查询类工具');
+    expect(() => assertReadOnlyMcpTool('HTTPPost')).toThrow('只读查询类工具');
     expect(() => assertReadOnlyMcpTool('custom_action', { annotations: { destructiveHint: true } })).toThrow('只读查询类工具');
     expect(() => assertReadOnlyMcpTool('custom_action', { annotations: { readOnlyHint: false } })).toThrow('只读查询类工具');
   });
@@ -48,6 +65,15 @@ describe('MCP protocol guardrails', () => {
 
     expect(parseJsonRpcResponse('{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}', 2)).toEqual({ tools: [] });
     expect(parseJsonRpcResponse('event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"ok":true}}\n\n', 2)).toEqual({ ok: true });
+    expect(parseJsonRpcResponse(
+      'event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"ok":true}}\n\nevent: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}\n\n',
+      2,
+    )).toEqual({ ok: true });
+    expect(() => parseJsonRpcResponse(
+      'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{"text":"only log"}}\n\n',
+      2,
+    )).toThrow('有效响应');
+    expect(() => parseJsonRpcResponse('{"jsonrpc":"2.0","method":"notifications/message"}', 2)).toThrow('有效响应');
     expect(() => parseJsonRpcResponse('{"jsonrpc":"2.0","id":2,"error":{"message":"boom"}}', 2)).toThrow('boom');
   });
 

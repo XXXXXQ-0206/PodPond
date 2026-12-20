@@ -79,4 +79,64 @@ describe('NotificationSettings', () => {
     expect(testNotificationWebhook).toHaveBeenCalled();
     expect(container.textContent).toContain('HTTP 200');
   });
+
+  it('allows clearing env-default webhook and preserves unsaved toggles across identical snapshot refreshes', async () => {
+    const initialWebhook = {
+      configured: true,
+      enabled: true,
+      maskedUrl: 'https://hooks.example.com/env...1234',
+      events: ['pending_proposal', 'execution_completed'] as ('pending_proposal' | 'execution_completed')[],
+      usingEnvDefault: true,
+    };
+    const getNotificationWebhook = vi.fn(async () => ({ ...initialWebhook, events: [...initialWebhook.events] }));
+    const setNotificationWebhook = vi.fn(async (input) => ({
+      configured: !input.clearUrl,
+      enabled: Boolean(input.enabled && !input.clearUrl),
+      maskedUrl: input.clearUrl ? '' : initialWebhook.maskedUrl,
+      events: input.events,
+      usingEnvDefault: false,
+    }));
+
+    const stableApi = { getNotificationWebhook, setNotificationWebhook } as unknown as ConsoleContextValue['api'];
+    const buildContext = () => {
+      const snap = structuredClone(initialSnapshot);
+      snap.notificationSettings = { ...initialWebhook, events: [...initialWebhook.events] };
+      return {
+        state: createInitialState(snap),
+        api: stableApi,
+        isMock: false,
+        connection: 'connected',
+        controlPlane: undefined,
+        setControlPlane: vi.fn(),
+        page: 'settings',
+        setPage: vi.fn(),
+        selectThread: vi.fn(),
+        runWatchdogDrill: vi.fn(),
+        approve: vi.fn(),
+        rejectAndReplan: vi.fn(),
+      } as ConsoleContextValue;
+    };
+
+    await act(async () => {
+      root.render(createElement(ConsoleContext.Provider, { value: buildContext() }, createElement(NotificationSettings)));
+    });
+
+    const switchBtn = container.querySelector('button[role="switch"]') as HTMLButtonElement;
+    expect(switchBtn.getAttribute('aria-checked')).toBe('true');
+    // User toggles switch off locally before saving
+    await act(async () => { switchBtn.click(); });
+    expect(switchBtn.getAttribute('aria-checked')).toBe('false');
+
+    // Re-render with a fresh snapshot object carrying identical notificationSettings values
+    await act(async () => {
+      root.render(createElement(ConsoleContext.Provider, { value: buildContext() }, createElement(NotificationSettings)));
+    });
+    expect((container.querySelector('button[role="switch"]') as HTMLButtonElement).getAttribute('aria-checked')).toBe('false');
+
+    // Clear button must be visible even when usingEnvDefault=true and pass clearUrl=true
+    const clearBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('清除')) as HTMLButtonElement | undefined;
+    expect(clearBtn).toBeDefined();
+    await act(async () => { clearBtn!.click(); });
+    expect(setNotificationWebhook).toHaveBeenCalledWith(expect.objectContaining({ clearUrl: true, enabled: false }));
+  });
 });

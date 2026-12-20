@@ -59,6 +59,19 @@ export class PoolAttemptError extends Error {
   }
 }
 
+export function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown };
+  return err.name === 'AbortError' || err.code === 'ABORT_ERR';
+}
+
+function createAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error(typeof reason === 'string' && reason ? reason : '请求已取消。');
+  err.name = 'AbortError';
+  return err;
+}
+
 export function maskApiKey(rawKey: string): string {
   const trimmed = rawKey.trim();
   if (!trimmed) return '••••';
@@ -256,12 +269,20 @@ export function classifyProviderFailure(error: unknown): FailureClassification {
 }
 
 export function parseBalanceResponse(statusCode: number, bodyText: string, checkedAt: string): KeyBalanceInfo {
-  if (statusCode === 401 || statusCode === 403) {
+  if (statusCode === 401) {
     return {
       supported: true,
       available: false,
       checkedAt,
-      error: statusCode === 401 ? '密钥无效 (401)' : '无查询权限 (403)',
+      error: '密钥无效 (401)',
+    };
+  }
+  if (statusCode === 403) {
+    return {
+      supported: false,
+      available: true,
+      checkedAt,
+      error: '无查询权限 (403)',
     };
   }
   if (statusCode === 404 || statusCode === 405 || statusCode === 501) {
@@ -323,10 +344,15 @@ export async function executeWithPoolFailover<T>(
   runner: (candidate: CandidateAttempt) => Promise<T>,
   opts?: {
     now?: () => number;
+    signal?: AbortSignal;
+    preserveActiveId?: boolean;
     persistStore?: (updated: PoolStore) => Promise<void>;
     onKeyExhausted?: (profile: StoredModelProfile, keyEntry: StoredPoolKey) => void;
   },
 ): Promise<FailoverRunResult<T>> {
+  if (opts?.signal?.aborted) {
+    throw createAbortError(opts.signal.reason);
+  }
   const nowFn = opts?.now ?? Date.now;
   const queue = buildCandidateQueue(store, nowFn());
   if (queue.length === 0) {
@@ -340,6 +366,12 @@ export async function executeWithPoolFailover<T>(
   let lastError: unknown;
 
   for (const candidate of queue) {
+    if (opts?.signal?.aborted) {
+      if (storeMutated && opts?.persistStore) {
+        await opts.persistStore(store);
+      }
+      throw createAbortError(opts.signal.reason);
+    }
     if (skippedProviders.has(candidate.profile.id)) continue;
     attempts += 1;
     try {
@@ -356,7 +388,7 @@ export async function executeWithPoolFailover<T>(
         candidate.profile.activeKeyId = candidate.keyEntry.id;
         storeMutated = true;
       }
-      if (store.activeId !== candidate.profile.id) {
+      if (!opts?.preserveActiveId && store.activeId !== candidate.profile.id) {
         store.activeId = candidate.profile.id;
         storeMutated = true;
       }
@@ -375,6 +407,12 @@ export async function executeWithPoolFailover<T>(
         storeMutated,
       };
     } catch (error) {
+      if (opts?.signal?.aborted || isAbortError(error)) {
+        if (storeMutated && opts?.persistStore) {
+          await opts.persistStore(store);
+        }
+        throw opts?.signal?.aborted && !isAbortError(error) ? createAbortError(opts.signal.reason) : error;
+      }
       lastError = error;
       const classification = classifyProviderFailure(error);
       if (classification.scope === 'provider') {

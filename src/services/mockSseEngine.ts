@@ -86,11 +86,11 @@ export class MockSseEngine {
   getSnapshot() { return structuredClone(this.snapshot); }
   getThread(threadId: string) { return structuredClone(this.snapshot.threads.find(t => t.id === threadId)); }
 
-  getPodLogs(name: string, previous = false): { lines: SpillLogLine[]; previous?: boolean; unavailable?: string } {
+  getPodLogs(name: string, previous = false): { lines: SpillLogLine[]; previous?: boolean; previousUnavailable?: boolean; unavailable?: string } {
     if (!previous) return { lines: structuredClone(this.snapshot.podLogs?.[name] ?? []) };
     const pod = this.snapshot.pods.find(item => item.name === name);
     if (!pod || (pod.restarts === 0 && pod.status === 'Running')) {
-      return { lines: [], previous: true, unavailable: 'previous_not_found' };
+      return { lines: [], previous: true, previousUnavailable: true, unavailable: 'previous_not_found' };
     }
     const baseLines = this.snapshot.podLogs?.[name] ?? [];
     const crashLine: SpillLogLine = {
@@ -102,10 +102,10 @@ export class MockSseEngine {
         : `Previous container terminated (${pod.status}, restarts=${pod.restarts})`,
       highlight: true,
     };
-    return { lines: [...structuredClone(baseLines), crashLine], previous: true };
+    return { lines: [...structuredClone(baseLines), crashLine], previous: true, previousUnavailable: false };
   }
 
-  cancelThread(threadId: string): { threadId: string; status: string } {
+  cancelThread(threadId: string): { cancelled: boolean; threadId: string } {
     const thread = this.thread(threadId);
     if (thread.status !== 'queued') throw new Error('只有排队等待中的任务可以取消。');
     this.change(threadId, {
@@ -117,7 +117,7 @@ export class MockSseEngine {
     });
     this.audit(threadId, 'sre-admin', 'cancel_thread', thread.target, 'READ_ONLY', 'CANCELLED', 'Cancelled queued diagnostic thread');
     this.routerMessage('router', `已取消排队任务 ${thread.target}。`, threadId);
-    return { threadId, status: 'resolved' };
+    return { cancelled: true, threadId };
   }
 
   subscribe(options: StreamOptions, callback: Subscriber['callback']) {

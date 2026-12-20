@@ -48,10 +48,13 @@ function clampColumnWidths(
 }
 
 export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenCluster, onOpenPodLogs, onOpenTool }: Props) {
-  const { state, api } = useConsole();
+  const { state, api, isMock, controlPlane } = useConsole();
   const { threads } = state.snapshot;
   const names = useMemo(() => createWorkerNames(threads), [threads]);
   const workspaceRef = useRef<HTMLElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const contextKey = `${isMock ? 'mock' : (controlPlane?.config?.apiUrl ?? 'rest')}::${controlPlane?.session?.subject ?? ''}`;
+  const prevContextRef = useRef<{ api: typeof api; key: string }>({ api, key: contextKey });
   const tabsStorageKey = 'podpond.agentTabs.v1';
   const resTabStorageKey = 'podpond.agentResourceTab.v1';
   const treeViewStorageKey = 'podpond.agentTreeView.v1';
@@ -103,6 +106,11 @@ export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenClust
     try { localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths)); } catch { /* ignore */ }
   }, [columnWidths]);
 
+  useEffect(() => () => {
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = null;
+  }, []);
+
   function updateColumnWidth(
     side: 'left' | 'right',
     targetWidth: number,
@@ -117,6 +125,7 @@ export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenClust
   function startColumnResize(side: 'left' | 'right', event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
+    resizeCleanupRef.current?.();
     const startX = event.clientX;
     const origin = columnWidths;
     const totalWidth = workspaceRef.current?.clientWidth || window.innerWidth;
@@ -131,13 +140,21 @@ export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenClust
       ));
     }
 
-    function handleUp() {
-      setResizingSide(null);
+    function cleanupListeners() {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
+      if (resizeCleanupRef.current === cleanupListeners) {
+        resizeCleanupRef.current = null;
+      }
     }
 
+    function handleUp() {
+      setResizingSide(null);
+      cleanupListeners();
+    }
+
+    resizeCleanupRef.current = cleanupListeners;
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
     window.addEventListener('pointercancel', handleUp);
@@ -163,6 +180,17 @@ export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenClust
   const narrowPane = paneSelection.forLocation === location ? paneSelection.pane : 'conversation';
   function setNarrowPane(pane: Pane) { setPaneSelection({ pane, forLocation: location }); }
   const [spillRef, setSpillRef] = useState('');
+  useEffect(() => {
+    const prev = prevContextRef.current;
+    if (prev.api === api && prev.key === contextKey) return;
+    prevContextRef.current = { api, key: contextKey };
+    setTabs([]);
+    try { sessionStorage.removeItem(tabsStorageKey); } catch { /* ignore */ }
+    setSelection({ active: '', forLocation: null });
+    setScope({ id: '', forLocation: null });
+    setLocation(null);
+    setSpillRef('');
+  }, [api, contextKey]);
   const active = selection.forLocation === location ? selection.active : '';
   const target = internalLocation?.forLocation === location ? internalLocation.value : location;
   const scopeId = scopeOverride.forLocation === location ? scopeOverride.id : target?.threadId;
@@ -304,6 +332,6 @@ export function AgentPage({ location, onOpenIncident, onOpenSession, onOpenClust
         <ThreadList view={treeView} onViewChange={setTreeView} {...teamProps} />
       </section>
     </aside>
-    {spillRef && <SpillLogDrawer refId={spillRef} api={api} onClose={() => setSpillRef('')} />}
+    {spillRef && <SpillLogDrawer key={spillRef} refId={spillRef} api={api} onClose={() => setSpillRef('')} />}
   </main>;
 }

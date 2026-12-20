@@ -1,12 +1,20 @@
 import { identifier, record } from './control-plane-protocol';
+import { readBoundedJson } from './http-utils';
+import { isBlockedMutationName } from './mcp-protocol';
 
 const toolName = 'observe_demo_app';
+const mcpToolName = 'query_mcp_tool';
 const legacyObservations = ['readiness', 'events', 'logs'] as const;
 const observationKinds = [...legacyObservations, 'rollout', 'endpoints', 'metrics'] as const;
-const maxCompletionTokens = 2048;
+const maxCompletionTokens = 2400;
 const maxDrilldownObservations = 3;
+const maxMcpCalls = 2;
+const maxContinuationTurns = 3;
+const maxToolDescriptionChars = 2048;
+const maxRelayMessages = 24;
 const maxMessageChars = 64 * 1024;
 const maxTotalChars = 128 * 1024;
+const mcpToolNamePattern = /^[a-zA-Z0-9_.:/-]{1,128}$/;
 export const maxRelayJsonBytes = 384 * 1024;
 export const teamRelayScope = 'assigned-observation-v3';
 export const drilldownRelayScope = 'assigned-observation-v4';
@@ -103,6 +111,24 @@ function completedAgentResults(content: string): AgentResult[] {
   return results;
 }
 
+const mcpTool = (description?: string): RelayTool => ({
+  type: 'function',
+  function: {
+    name: mcpToolName,
+    description: description ?? 'Query an authorized read-only desktop MCP tool after collecting primary Kubernetes observations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string' },
+        toolName: { type: 'string' },
+        arguments: { type: 'object' },
+      },
+      required: ['serverId', 'toolName'],
+      additionalProperties: false,
+    },
+  },
+});
+
 function parseSingleToolCall(
   rawCall: unknown,
   tools: readonly RelayTool[],
@@ -155,6 +181,18 @@ function parseSingleToolCall(
     }
     const delegations = delegationRoles.map(role => rawDelegations.find(item => item.agent_type === role)!);
     normalized = { delegations };
+  } else if (expectedName === mcpToolName) {
+    exactFields(args, ['serverId', 'toolName', 'arguments']);
+    const serverId = identifier(args.serverId);
+    const targetTool = boundedText(args.toolName, 128).trim();
+    if (!mcpToolNamePattern.test(targetTool) || isBlockedMutationName(targetTool)) {
+      throw new Error('Invalid relay MCP tool call');
+    }
+    let mcpArgs: Record<string, unknown> | undefined;
+    if (args.arguments !== undefined) {
+      mcpArgs = record(args.arguments);
+    }
+    normalized = { serverId, toolName: targetTool, ...(mcpArgs !== undefined ? { arguments: mcpArgs } : {}) };
   } else throw new Error('Invalid relay tool');
   const id = identifier(call.id);
   if (id.length > 128) throw new Error('Invalid relay tool call identifier');
@@ -189,14 +227,14 @@ function toolScope(tools: readonly RelayTool[] | undefined): Observation[] {
 }
 
 function checkedTools(input: unknown): RelayTool[] {
-  if (!Array.isArray(input) || (input.length !== 1 && input.length !== 2)) throw new Error('Invalid relay tools');
+  if (!Array.isArray(input) || input.length < 1 || input.length > 3) throw new Error('Invalid relay tools');
   const items = input.map(record);
   const item = items[0];
   exactFields(item, ['type', 'function']);
   const fn = record(item.function);
   exactFields(fn, ['name', 'description', 'parameters']);
   if (item.type !== 'function' || fn.name !== toolName) throw new Error('Invalid relay tool');
-  if (fn.description !== undefined) boundedText(fn.description, 1024);
+  if (fn.description !== undefined) boundedText(fn.description, maxToolDescriptionChars);
   const schema = record(fn.parameters);
   exactFields(schema, ['type', 'properties', 'required', 'additionalProperties']);
   const properties = record(schema.properties);
@@ -249,21 +287,52 @@ function checkedTools(input: unknown): RelayTool[] {
       prompt.type !== 'string' || prompt.minLength !== 1 || prompt.maxLength !== maxDelegationPromptChars) {
     throw new Error('Invalid relay team schema');
   }
-  return [assignedObservationTool, delegationTool];
+  if (items.length === 2) return [assignedObservationTool, delegationTool];
+
+  const mcp = items[2];
+  exactFields(mcp, ['type', 'function']);
+  const mcpFunction = record(mcp.function);
+  exactFields(mcpFunction, ['name', 'description', 'parameters']);
+  if (mcp.type !== 'function' || mcpFunction.name !== mcpToolName) throw new Error('Invalid relay MCP tool');
+  const mcpDesc = mcpFunction.description === undefined ? undefined : boundedText(mcpFunction.description, maxToolDescriptionChars);
+  const mcpSchema = record(mcpFunction.parameters);
+  exactFields(mcpSchema, ['type', 'properties', 'required', 'additionalProperties']);
+  const mcpProps = record(mcpSchema.properties);
+  exactFields(mcpProps, ['serverId', 'toolName', 'arguments']);
+  const serverIdSchema = record(mcpProps.serverId);
+  const toolNameSchema = record(mcpProps.toolName);
+  const argumentsSchema = record(mcpProps.arguments);
+  exactFields(serverIdSchema, ['type']);
+  exactFields(toolNameSchema, ['type']);
+  exactFields(argumentsSchema, ['type']);
+  if (mcpSchema.type !== 'object' || mcpSchema.additionalProperties !== false ||
+      !Array.isArray(mcpSchema.required) || mcpSchema.required.length !== 2 ||
+      !mcpSchema.required.includes('serverId') || !mcpSchema.required.includes('toolName') ||
+      serverIdSchema.type !== 'string' || toolNameSchema.type !== 'string' || argumentsSchema.type !== 'object') {
+    throw new Error('Invalid relay MCP schema');
+  }
+  return [assignedObservationTool, delegationTool, mcpTool(mcpDesc)];
 }
 
 function allowedNextTools(
   tools: readonly RelayTool[] | undefined,
   observedKinds: readonly Observation[],
   delegated: ReadonlySet<DelegationType>,
+  mcpCalls: number,
+  continuationTurns: number,
 ): string[] {
-  if (!tools) return [];
+  if (!tools || continuationTurns > 0) return [];
   const scope = toolScope(tools);
   const teamEnabled = tools.some(tool => tool.function.name === delegationTool.function.name);
+  const mcpEnabled = tools.some(tool => tool.function.name === mcpToolName);
   const maxObs = teamEnabled ? Math.min(maxDrilldownObservations, scope.length) : 1;
   if (!observedKinds.length) return [toolName];
   if (teamEnabled && delegationRoles.some(role => !delegated.has(role))) {
-    return observedKinds.length < maxObs ? [toolName, delegationTool.function.name] : [delegationTool.function.name];
+    const allowed: string[] = [];
+    if (observedKinds.length < maxObs) allowed.push(toolName);
+    if (mcpEnabled && mcpCalls < maxMcpCalls) allowed.push(mcpToolName);
+    allowed.push(delegationTool.function.name);
+    return allowed;
   }
   return [];
 }
@@ -291,13 +360,16 @@ export function parseRelayClaim(raw: unknown) {
     exactFields(thinking, ['type']);
     if (thinking.type !== 'disabled') throw new Error('Invalid relay thinking mode');
   }
-  if (!Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 18) throw new Error('Invalid relay messages');
+  if (!Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > maxRelayMessages) throw new Error('Invalid relay messages');
   const tools = input.tools === undefined ? undefined : checkedTools(input.tools);
 
   const messages: Message[] = [];
   let totalChars = 0;
   let expectedToolResult: string | undefined;
   const observedKinds: Observation[] = [];
+  let mcpCalls = 0;
+  let continuationTurns = 0;
+  let expectingContinuationUser = false;
   let pendingObservationKind: Observation | undefined;
   let expectedResultName: string | undefined;
   let expectedDelegations: AgentDelegation[] = [];
@@ -316,6 +388,7 @@ export function parseRelayClaim(raw: unknown) {
       expectedToolResult = undefined;
       const completedTool = expectedResultName;
       if (completedTool === toolName && pendingObservationKind) observedKinds.push(pendingObservationKind);
+      if (completedTool === mcpToolName) mcpCalls += 1;
       if (completedTool === delegationTool.function.name) {
         completedAgentResults(content);
         for (const delegation of expectedDelegations) delegated.add(delegation.agent_type);
@@ -325,9 +398,15 @@ export function parseRelayClaim(raw: unknown) {
       expectedDelegations = [];
     } else if (!expectedToolResult && message.tool_call_id === undefined) {
       if (message.role === 'assistant') {
-        const nextAllowed = allowedNextTools(tools, observedKinds, delegated);
+        if (expectingContinuationUser) throw new Error('Invalid relay assistant message');
+        const nextAllowed = allowedNextTools(tools, observedKinds, delegated, mcpCalls, continuationTurns);
         const calls = message.tool_calls === undefined ? undefined : toolCalls(message.tool_calls, tools, nextAllowed, observedKinds);
-        if ((nextAllowed.length && !calls) || (!calls && !content)) throw new Error('Invalid relay assistant message');
+        if ((nextAllowed.length && !calls) || (!calls && (!content || !content.trim()))) throw new Error('Invalid relay assistant message');
+        if (!calls) {
+          continuationTurns += 1;
+          if (continuationTurns > maxContinuationTurns) throw new Error('Invalid relay continuation limit');
+          expectingContinuationUser = true;
+        }
         messages.push({ role: 'assistant', content, ...(calls && { tool_calls: calls }) });
         expectedToolResult = calls?.[0].id;
         expectedResultName = calls?.[0].function.name;
@@ -340,11 +419,15 @@ export function parseRelayClaim(raw: unknown) {
         }
       } else if ((message.role === 'user' || (message.role === 'system' && index === 0)) &&
                  message.tool_calls === undefined && content !== null && content.trim()) {
+        if (expectingContinuationUser && message.role !== 'user') throw new Error('Invalid relay message sequence');
+        if (expectingContinuationUser) expectingContinuationUser = false;
         messages.push({ role: message.role, content });
       } else throw new Error('Invalid relay message role or content');
     } else throw new Error('Invalid relay message sequence');
   }
-  if (expectedToolResult || !messages.some(message => message.role === 'user')) throw new Error('Incomplete relay messages');
+  if (expectedToolResult || expectingContinuationUser || !messages.some(message => message.role === 'user')) {
+    throw new Error('Incomplete relay messages');
+  }
   const maxTokens = input.max_tokens ?? 1200;
   if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > maxCompletionTokens) {
     throw new Error('Invalid relay completion budget');
@@ -358,28 +441,35 @@ export function parseRelayClaim(raw: unknown) {
 function relayProgress(request: RelayRequest) {
   const observedKinds: Observation[] = [];
   const delegated = new Set<DelegationType>();
+  let mcpCalls = 0;
+  let continuationTurns = 0;
   let pending: ToolCall | undefined;
   for (const message of request.messages) {
-    if (message.role === 'assistant' && message.tool_calls) {
-      pending = message.tool_calls[0];
+    if (message.role === 'assistant') {
+      if (message.tool_calls) {
+        pending = message.tool_calls[0];
+      } else {
+        continuationTurns += 1;
+      }
       continue;
     }
     if (message.role !== 'tool' || !pending || message.tool_call_id !== pending.id) continue;
     if (pending.function.name === toolName) {
       const args = record(JSON.parse(pending.function.arguments));
       observedKinds.push(args.observation as Observation);
-    }
-    if (pending.function.name === delegationTool.function.name) {
+    } else if (pending.function.name === mcpToolName) {
+      mcpCalls += 1;
+    } else if (pending.function.name === delegationTool.function.name) {
       for (const delegation of completedAgentResults(message.content)) delegated.add(delegation.agent_type);
     }
     pending = undefined;
   }
-  return { observedKinds, delegated };
+  return { observedKinds, delegated, mcpCalls, continuationTurns };
 }
 
 export function relayProviderBody(request: RelayRequest, profile: { model: string; officialDeepSeek: boolean }) {
   const progress = relayProgress(request);
-  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated);
+  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated, progress.mcpCalls, progress.continuationTurns);
   const toolChoice = nextTools.length === 1
     ? { type: 'function', function: { name: nextTools[0] } }
     : nextTools.length > 1 ? 'required' : 'none';
@@ -404,7 +494,7 @@ export function relayCompletion(raw: unknown, model: string, providerKey: string
   const safe = (text: string) => providerKey ? text.replaceAll(providerKey, '••••') : text;
   const content = message.content == null ? null : safe(boundedText(message.content, maxMessageChars)).slice(0, 12_000);
   const progress = relayProgress(request);
-  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated);
+  const nextTools = allowedNextTools(request.tools, progress.observedKinds, progress.delegated, progress.mcpCalls, progress.continuationTurns);
   const calls = message.tool_calls == null
     ? undefined
     : toolCalls(message.tool_calls, request.tools, nextTools, progress.observedKinds);
@@ -433,23 +523,9 @@ export function relayCompletion(raw: unknown, model: string, providerKey: string
 }
 
 export async function readRelayJson(response: Response): Promise<unknown> {
-  if (!response.body || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Invalid relay JSON response');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let size = 0;
-  const parts: string[] = [];
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > maxRelayJsonBytes) throw new Error('Relay JSON exceeds size limit');
-      parts.push(decoder.decode(chunk.value, { stream: true }));
-    }
-    parts.push(decoder.decode());
-    return JSON.parse(parts.join(''));
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
+  return readBoundedJson(response, maxRelayJsonBytes, {
+    requireJsonContentType: true,
+    contentTypeError: 'Invalid relay JSON response',
+    sizeError: 'Relay JSON exceeds size limit',
+  });
 }

@@ -25,7 +25,8 @@ from sqlalchemy import (
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from app.notifier import EventNotifier
@@ -292,29 +293,51 @@ class Store:
             )).scalar_one()
             return {**empty_relay_state(), **(raw or {})}
 
+    @staticmethod
+    def _dialect_insert(dialect_name: str):
+        return pg_insert(worker_heartbeats) if dialect_name == "postgresql" else sqlite_insert(worker_heartbeats)
+
     async def upsert_worker_heartbeat(
         self, worker_id: str, heartbeat_epoch: float, status: str, row: dict[str, Any],
-    ) -> dict[str, Any] | None:
+        *, only_if_not_running: bool = False, stale_after: float = 45.0,
+    ) -> tuple[dict[str, Any] | None, bool]:
         payload = {"heartbeat_epoch": heartbeat_epoch, **row}
         async with self.engine.begin() as connection:
-            if connection.dialect.name == "sqlite":
-                await connection.execute(
-                    update(worker_heartbeats).where(worker_heartbeats.c.worker_id == worker_id)
-                    .values(worker_id=worker_id)
-                )
-            existing = (await connection.execute(
-                select(worker_heartbeats.c.row).where(worker_heartbeats.c.worker_id == worker_id).with_for_update()
-            )).scalar_one_or_none()
-            if existing is None:
-                await connection.execute(insert(worker_heartbeats).values(
+            existing_pair = (await connection.execute(
+                select(
+                    worker_heartbeats.c.row,
+                    worker_heartbeats.c.status,
+                    worker_heartbeats.c.heartbeat_epoch,
+                ).where(worker_heartbeats.c.worker_id == worker_id).with_for_update()
+            )).first()
+            if existing_pair is None:
+                stmt = self._dialect_insert(connection.dialect.name).values(
                     worker_id=worker_id, heartbeat_epoch=heartbeat_epoch, status=status, row=payload,
-                ))
-            else:
-                await connection.execute(
-                    update(worker_heartbeats).where(worker_heartbeats.c.worker_id == worker_id)
-                    .values(heartbeat_epoch=heartbeat_epoch, status=status, row=payload)
-                )
-            return existing
+                ).on_conflict_do_nothing(index_elements=[worker_heartbeats.c.worker_id])
+                result = await connection.execute(stmt)
+                if result.rowcount:
+                    return None, True
+                existing_pair = (await connection.execute(
+                    select(
+                        worker_heartbeats.c.row,
+                        worker_heartbeats.c.status,
+                        worker_heartbeats.c.heartbeat_epoch,
+                    ).where(worker_heartbeats.c.worker_id == worker_id).with_for_update()
+                )).first()
+                if existing_pair is None:
+                    return None, False
+            existing_row, existing_status, existing_epoch = existing_pair
+            if (
+                only_if_not_running
+                and existing_status == "RUNNING"
+                and (heartbeat_epoch - float(existing_epoch or 0.0)) <= stale_after
+            ):
+                return dict(existing_row), False
+            await connection.execute(
+                update(worker_heartbeats).where(worker_heartbeats.c.worker_id == worker_id)
+                .values(heartbeat_epoch=heartbeat_epoch, status=status, row=payload)
+            )
+            return dict(existing_row), True
 
     async def list_workers(self) -> dict[str, dict[str, Any]]:
         async with self.engine.connect() as connection:
@@ -349,6 +372,8 @@ class Store:
                 wid: dict(data)
                 for wid, data in (await connection.execute(
                     select(worker_heartbeats.c.worker_id, worker_heartbeats.c.row)
+                    .order_by(worker_heartbeats.c.worker_id)
+                    .with_for_update()
                 )).all()
             }
 
@@ -382,12 +407,20 @@ class Store:
                     )
                 for wid, wdata in workers_after.items():
                     if wid not in workers_before:
-                        await connection.execute(insert(worker_heartbeats).values(
+                        stmt = self._dialect_insert(connection.dialect.name).values(
                             worker_id=wid,
                             heartbeat_epoch=float(wdata.get("heartbeat_epoch", 0)),
                             status=str(wdata.get("status", "IDLE")),
                             row=wdata,
-                        ))
+                        ).on_conflict_do_update(
+                            index_elements=[worker_heartbeats.c.worker_id],
+                            set_={
+                                "heartbeat_epoch": float(wdata.get("heartbeat_epoch", 0)),
+                                "status": str(wdata.get("status", "IDLE")),
+                                "row": wdata,
+                            },
+                        )
+                        await connection.execute(stmt)
                     elif workers_before[wid] != wdata:
                         await connection.execute(
                             update(worker_heartbeats).where(worker_heartbeats.c.worker_id == wid).values(
@@ -436,6 +469,8 @@ class Store:
                 wid: dict(data)
                 for wid, data in (await connection.execute(
                     select(worker_heartbeats.c.worker_id, worker_heartbeats.c.row)
+                    .order_by(worker_heartbeats.c.worker_id)
+                    .with_for_update()
                 )).all()
             }
         merged = {**proj, **empty_relay_state(), **(relay or {})}

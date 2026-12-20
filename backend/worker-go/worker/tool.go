@@ -18,17 +18,22 @@ type observeInput struct {
 	Observation ObservationKind `json:"observation"`
 }
 
+const (
+	maxMCPToolDescriptionRunes   = 900
+	maxSingleMCPDescriptionRunes = 80
+)
+
 func observationTool(task Task, reader ReadClient, callbacks ...func(ObservationKind, Observation)) tool.CoreTool {
+	maxCalls := task.effectiveMaxObservations()
 	allowed := task.effectiveAllowed()
+	if maxCalls <= 1 {
+		allowed = []ObservationKind{task.Observation}
+	}
 	allowedMap := make(map[ObservationKind]bool, len(allowed))
 	allowedStrings := make([]string, len(allowed))
 	for i, kind := range allowed {
 		allowedMap[kind] = true
 		allowedStrings[i] = string(kind)
-	}
-	maxCalls := 1
-	if len(allowed) > 1 {
-		maxCalls = min(3, len(allowed))
 	}
 
 	var mu sync.Mutex
@@ -49,6 +54,17 @@ func observationTool(task Task, reader ReadClient, callbacks ...func(Observation
 		seen[kind] = true
 		callOrder = append(callOrder, kind)
 		return true, ""
+	}
+	releaseCall := func(kind ObservationKind) {
+		mu.Lock()
+		defer mu.Unlock()
+		delete(seen, kind)
+		for i := len(callOrder) - 1; i >= 0; i-- {
+			if callOrder[i] == kind {
+				callOrder = append(callOrder[:i], callOrder[i+1:]...)
+				break
+			}
+		}
 	}
 	return tool.Build(tool.Spec{
 		Name:        "observe_demo_app",
@@ -97,10 +113,12 @@ func observationTool(task Task, reader ReadClient, callbacks ...func(Observation
 			}
 			result, err := reader.Observe(ctx, task, parsed)
 			if err != nil {
+				releaseCall(parsed)
 				return tool.Errorf("The assigned observation is temporarily unavailable."), err
 			}
 			data, err := json.Marshal(result)
 			if err != nil || len(data) > 64*1024 {
+				releaseCall(parsed)
 				return tool.Errorf("The observation response exceeded its size limit."), errors.New("observation exceeds response bound")
 			}
 			if len(callbacks) > 0 && callbacks[0] != nil {
@@ -111,16 +129,24 @@ func observationTool(task Task, reader ReadClient, callbacks ...func(Observation
 	})
 }
 
-func decodeObservation(raw json.RawMessage) (ObservationKind, error) {
-	var input observeInput
+func decodeStrictJSON[T any](raw json.RawMessage, trailingErr string) (T, error) {
+	var input T
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return "", err
+		return input, err
 	}
 	var trailing any
 	if decoder.Decode(&trailing) != io.EOF {
-		return "", errors.New("unexpected trailing observation input")
+		return input, errors.New(trailingErr)
+	}
+	return input, nil
+}
+
+func decodeObservation(raw json.RawMessage) (ObservationKind, error) {
+	input, err := decodeStrictJSON[observeInput](raw, "unexpected trailing observation input")
+	if err != nil {
+		return "", err
 	}
 	switch input.Observation {
 	case Readiness, Events, Logs, Rollout, Endpoints, Metrics:
@@ -137,17 +163,7 @@ type mcpQueryInput struct {
 }
 
 func decodeMCPQuery(raw json.RawMessage) (mcpQueryInput, error) {
-	var input mcpQueryInput
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return mcpQueryInput{}, err
-	}
-	var trailing any
-	if decoder.Decode(&trailing) != io.EOF {
-		return mcpQueryInput{}, errors.New("unexpected trailing MCP query input")
-	}
-	return input, nil
+	return decodeStrictJSON[mcpQueryInput](raw, "unexpected trailing MCP query input")
 }
 
 func mcpQueryTool(task Task, client MCPClient, canRun func() bool) tool.CoreTool {
@@ -156,14 +172,24 @@ func mcpQueryTool(task Task, client MCPClient, canRun func() bool) tool.CoreTool
 	for _, entry := range task.MCPTools {
 		key := entry.ServerID + ":" + entry.Name
 		allowed[key] = entry
-		descriptions = append(descriptions, fmt.Sprintf("%s/%s (%s): %s", entry.ServerID, entry.Name, entry.ServerName, entry.Description))
+		summary := strings.TrimSpace(entry.Description)
+		if summary != "" {
+			summary = truncateRunesWithEllipsis(summary, maxSingleMCPDescriptionRunes)
+			descriptions = append(descriptions, fmt.Sprintf("%s/%s (%s): %s", entry.ServerID, entry.Name, entry.ServerName, summary))
+		} else {
+			descriptions = append(descriptions, fmt.Sprintf("%s/%s (%s)", entry.ServerID, entry.Name, entry.ServerName))
+		}
 	}
+	toolDescription := truncateRunesWithEllipsis(
+		"Query an authorized read-only desktop MCP tool after collecting primary Kubernetes observations. Available: "+strings.Join(descriptions, "; "),
+		maxMCPToolDescriptionRunes,
+	)
 	const maxMCPCalls = 2
 	var mu sync.Mutex
 	calls := 0
 	return tool.Build(tool.Spec{
 		Name:        "query_mcp_tool",
-		Description: "Query an authorized read-only desktop MCP tool after collecting primary Kubernetes observations. Available: " + strings.Join(descriptions, "; "),
+		Description: toolDescription,
 		Prompt:      "Only call read-only MCP tools listed in this task if Kubernetes evidence needs external context. Never pass secrets.",
 		Schema: map[string]any{
 			"type": "object",
@@ -216,11 +242,16 @@ func mcpQueryTool(task Task, client MCPClient, canRun func() bool) tool.CoreTool
 			mu.Unlock()
 			result, err := client.CallMCP(ctx, task, parsed.ServerID, parsed.ToolName, parsed.Arguments)
 			if err != nil {
+				mu.Lock()
+				if calls > 0 {
+					calls--
+				}
+				mu.Unlock()
 				return tool.Errorf("Read-only MCP tool call failed: " + err.Error()), nil
 			}
 			data, err := json.Marshal(result)
 			if err != nil || len(data) > 48*1024 {
-				return tool.Errorf("MCP tool response exceeded its size limit."), nil
+				return tool.Errorf("MCP tool response exceeded its size limit."), errors.New("mcp tool response exceeded size limit")
 			}
 			return tool.Text(string(data)), nil
 		},

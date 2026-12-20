@@ -96,4 +96,27 @@ describe('control plane protocol', () => {
     expect(() => requestSpec('submitRouterTasks', { message, thinkingLevel: 'extreme' })).toThrow();
     expect(() => requestSpec('submitRouterTasks', { message: '字'.repeat(2001) })).toThrow();
   });
+
+  it('allows query parameters in notification webhook URLs while rejecting credentials and fragments', () => {
+    const dingTalk = 'https://oapi.dingtalk.com/robot/send?access_token=abc123&timestamp=1700000000';
+    const weCom = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=def456';
+    expect(requestSpec('setNotificationWebhook', {
+      url: dingTalk, enabled: true, events: ['pending_proposal'],
+    })).toEqual({
+      path: '/notifications/webhook',
+      body: { url: dingTalk, enabled: true, events: ['pending_proposal'], clearUrl: false },
+    });
+    expect(requestSpec('setNotificationWebhook', {
+      url: weCom, enabled: true, events: ['pending_proposal', 'execution_completed'],
+    })).toEqual({
+      path: '/notifications/webhook',
+      body: { url: weCom, enabled: true, events: ['pending_proposal', 'execution_completed'], clearUrl: false },
+    });
+    expect(() => requestSpec('setNotificationWebhook', {
+      url: 'https://oapi.dingtalk.com/robot/send?access_token=abc#frag', enabled: true, events: ['pending_proposal'],
+    })).toThrow();
+    expect(() => requestSpec('setNotificationWebhook', {
+      url: 'https://user:pass@oapi.dingtalk.com/robot/send?access_token=abc', enabled: true, events: ['pending_proposal'],
+    })).toThrow();
+  });
 });

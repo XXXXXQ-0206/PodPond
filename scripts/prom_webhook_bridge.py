@@ -43,6 +43,7 @@ def main() -> int:
                 now = time.monotonic()
                 current_firing: dict[str, tuple[dict[str, str], str]] = {}
                 outbound: list[dict] = []
+                next_push = dict(last_push)
                 for item in alerts:
                     if item.get("state") != "firing":
                         continue
@@ -60,7 +61,7 @@ def main() -> int:
                             "annotations": item.get("annotations") or {},
                             "startsAt": starts_at,
                         })
-                        last_push[fp] = now
+                        next_push[fp] = now
 
                 for fp, (labels, starts_at) in list(known_firing.items()):
                     if fp not in current_firing:
@@ -70,9 +71,8 @@ def main() -> int:
                             "labels": labels,
                             "startsAt": starts_at,
                         })
-                        last_push.pop(fp, None)
+                        next_push.pop(fp, None)
 
-                known_firing = current_firing
                 if outbound:
                     push = client.post(
                         webhook_url,
@@ -83,6 +83,18 @@ def main() -> int:
                         f"[bridge] forwarded {len(outbound)} alert(s) -> {push.status_code}",
                         flush=True,
                     )
+                    if push.is_success:
+                        known_firing = current_firing
+                        last_push = next_push
+                    else:
+                        print(
+                            f"[bridge] webhook rejected batch (status={push.status_code}); will retry",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                else:
+                    known_firing = current_firing
+                    last_push = next_push
             except Exception as exc:
                 print(f"[bridge] poll skipped: {exc}", file=sys.stderr, flush=True)
             for _ in range(int(interval * 5)):

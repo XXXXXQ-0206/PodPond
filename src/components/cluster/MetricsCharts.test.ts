@@ -27,3 +27,25 @@ it('renders CPU and memory plots for non-HTTP workloads while marking HTTP 5xx u
   expect(doc.body.textContent).toContain('内存工作集');
   expect(doc.body.textContent).toContain('非 HTTP 工作负载或暂无请求错误率采样');
 });
+
+it('treats limitMi <= 0 as no memory limit without painting healthy memory series danger or drawing a 0 threshold line', () => {
+  const thread: Thread = {
+    ...initialSnapshot.threads[0],
+    target: 'worker-no-limit',
+    metricsProfile: {
+      cpuSeries: [10, 20],
+      memorySeries: [45, 52],
+      errorSeries: [],
+      errorAvailable: false,
+      limitMi: 0,
+      labels: ['10:00', '10:01'],
+    },
+  };
+  const html = renderToStaticMarkup(createElement(MetricsCharts, { thread }));
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const charts = doc.querySelectorAll('.chart-panel');
+  const memChart = charts[1]!;
+  expect(memChart.textContent).toContain('52MiB');
+  expect(memChart.querySelector('line[stroke-dasharray]')).toBeNull();
+  expect(memChart.querySelector('polyline')?.getAttribute('stroke')).toBe('var(--warning)');
+});

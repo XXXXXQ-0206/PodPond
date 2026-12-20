@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
@@ -663,5 +665,720 @@ func TestRunnerRoutesExplicitTaskModelAndHeader(t *testing.T) {
 	}
 	if gotHeader != "deepseek-v4.1" || gotBodyModel != "deepseek-v4.1" {
 		t.Fatalf("expected X-PodPond-Requested-Model=deepseek-v4.1 and body model=deepseek-v4.1, got header=%q body=%q", gotHeader, gotBodyModel)
+	}
+}
+
+func TestMCPToolDescriptionCappedAndOnlyRegisteredWhenAdvertised(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+
+	// 1. When MCPTools is empty, even if reader implements MCPClient, only 2 tools are registered.
+	providerNoMCP := &scriptedProvider{}
+	readerNoMCP := &mcpFakeReader{}
+	runnerNoMCP := NewRunner(providerNoMCP, readerNoMCP, &recordingProgress{})
+	taskNoMCP := Task{
+		ID: "T-no-mcp", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "排查 order-api", Observation: Readiness,
+	}
+	if _, err := runnerNoMCP.Run(context.Background(), taskNoMCP); err != nil {
+		t.Fatalf("task without MCP tools failed: %v", err)
+	}
+	if len(providerNoMCP.parentTools) != 2 {
+		t.Fatalf("expected exactly 2 tools when MCPTools is empty, got %d: %+v", len(providerNoMCP.parentTools), providerNoMCP.parentTools)
+	}
+
+	// 2. When 8 MCP tools with long Chinese descriptions (500+ runes each) are advertised,
+	//    query_mcp_tool description must be <= 900 UTF-8 runes and valid UTF-8.
+	longDesc := strings.Repeat("只读监控查询工具描述", 55) // 550 runes, 1650 bytes
+	mcpTools := make([]MCPTool, 8)
+	for i := range mcpTools {
+		mcpTools[i] = MCPTool{
+			ServerID:    fmt.Sprintf("mcp-srv-%02d", i),
+			ServerName:  fmt.Sprintf("监控服务%d", i),
+			Name:        fmt.Sprintf("query_metric_%d", i),
+			Description: longDesc,
+		}
+	}
+	taskWithManyMCP := Task{
+		ID: "T-many-mcp", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "排查 order-api", Observation: Readiness,
+		MCPTools: mcpTools,
+	}
+	if err := taskWithManyMCP.Validate(); err != nil {
+		t.Fatalf("valid 8 MCP tools failed validation: %v", err)
+	}
+	toolInstance := mcpQueryTool(taskWithManyMCP, &mcpFakeReader{}, func() bool { return true })
+	desc := toolInstance.Description()
+	if !utf8.ValidString(desc) {
+		t.Fatalf("MCP tool description is not valid UTF-8")
+	}
+	if runeCount := utf8.RuneCountInString(desc); runeCount > 900 {
+		t.Fatalf("MCP tool description exceeded 900 runes: got %d runes (%d bytes)", runeCount, len(desc))
+	}
+}
+
+type maxTraceFakeReader struct {
+	obsCalls []ObservationKind
+	mcpCalls []string
+}
+
+func (r *maxTraceFakeReader) Observe(_ context.Context, _ Task, kind ObservationKind) (Observation, error) {
+	r.obsCalls = append(r.obsCalls, kind)
+	return Observation{
+		Output:      map[string]any{"kind": string(kind), "ready": "1/2"},
+		ResourceRef: []string{"order-api-" + string(kind)},
+	}, nil
+}
+
+func (r *maxTraceFakeReader) CallMCP(_ context.Context, _ Task, serverID, toolName string, arguments map[string]any) (map[string]any, error) {
+	r.mcpCalls = append(r.mcpCalls, serverID+"/"+toolName)
+	return map[string]any{"serverId": serverID, "toolName": toolName, "content": arguments}, nil
+}
+
+type sequenceProvider struct {
+	mu              sync.Mutex
+	parentTurn      int
+	parentTurns     [][]llm.StreamEvent
+	childTurns      [][]llm.StreamEvent
+	childCallCount  int
+	childTurnsByKey map[string][][]llm.StreamEvent
+	childCallsByKey map[string]int
+	parentTools     []llm.ToolSchema
+	parentMessages  [][]llm.Message
+	parentSystems   [][]string
+	childPrompts    []string
+}
+
+func (p *sequenceProvider) Stream(_ context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(req.Tools) == 0 {
+		firstPrompt := ""
+		if len(req.Messages) > 0 && len(req.Messages[0].Content) > 0 {
+			firstPrompt = req.Messages[0].Content[0].Text
+			p.childPrompts = append(p.childPrompts, firstPrompt)
+		}
+		if len(p.childTurnsByKey) > 0 {
+			if p.childCallsByKey == nil {
+				p.childCallsByKey = make(map[string]int)
+			}
+			for key, turns := range p.childTurnsByKey {
+				if strings.Contains(firstPrompt, key) && len(turns) > 0 {
+					idx := p.childCallsByKey[key]
+					if idx >= len(turns) {
+						idx = len(turns) - 1
+					}
+					p.childCallsByKey[key] = idx + 1
+					return stream(turns[idx]...)
+				}
+			}
+		}
+		if len(p.childTurns) > 0 {
+			idx := p.childCallCount
+			if idx >= len(p.childTurns) {
+				idx = len(p.childTurns) - 1
+			}
+			p.childCallCount++
+			return stream(p.childTurns[idx]...)
+		}
+		return stream(
+			llm.StreamEvent{Type: llm.SETextDelta, Text: "子智能体已完成只读核查。"},
+			llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 5, OutputTokens: 4}},
+			llm.StreamEvent{Type: llm.SEMessageStop},
+		)
+	}
+	if p.parentTurn == 0 {
+		p.parentTools = append([]llm.ToolSchema(nil), req.Tools...)
+		p.parentMessages = append(p.parentMessages, append([]llm.Message(nil), req.Messages...))
+		p.parentSystems = append(p.parentSystems, append([]string(nil), req.System...))
+	}
+	idx := p.parentTurn
+	p.parentTurn++
+	if idx >= len(p.parentTurns) {
+		return stream(
+			llm.StreamEvent{Type: llm.SETextDelta, Text: "最终总结。"},
+			llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 10, OutputTokens: 8}},
+			llm.StreamEvent{Type: llm.SEMessageStop},
+		)
+	}
+	return stream(p.parentTurns[idx]...)
+}
+
+func (*sequenceProvider) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return llm.Message{}, "", llm.Usage{}, errors.New("unexpected non-streaming call")
+}
+
+func TestRunnerAllowsUpToElevenTraceEventsThreeObsTwoMCPAndSummary(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	reader := &maxTraceFakeReader{}
+	provider := &sequenceProvider{
+		parentTurns: [][]llm.StreamEvent{
+			{
+				{Type: llm.SEToolUseStart, ToolID: "obs-1", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"readiness"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "obs-2", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"events"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "obs-3", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"logs"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "mcp-1", ToolName: "query_mcp_tool"},
+				{Type: llm.SEToolInputJSON, Text: `{"serverId":"mcp-1234","toolName":"query_promql","arguments":{"q":"up"}}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "mcp-2", ToolName: "query_mcp_tool"},
+				{Type: llm.SEToolInputJSON, Text: `{"serverId":"mcp-1234","toolName":"query_promql","arguments":{"q":"cpu"}}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "team-1", ToolName: "delegate_sre_team"},
+				{Type: llm.SEToolInputJSON, Text: `{"delegations":[{"agent_type":"diagnostician","prompt":"分析原因"},{"agent_type":"recovery_reviewer","prompt":"复核恢复"}]}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SETextDelta, Text: "已完成 3 次观测和 2 次 MCP 查询的综合诊断。"},
+				{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 30, OutputTokens: 20}},
+				{Type: llm.SEMessageStop},
+			},
+		},
+	}
+	task := Task{
+		ID: "T-trace-11", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "全面排查 order-api", Observation: Readiness,
+		AllowedObservations: []ObservationKind{Readiness, Events, Logs, Rollout},
+		MCPTools:            []MCPTool{{ServerID: "mcp-1234", ServerName: "prom", Name: "query_promql", Description: "Read PromQL"}},
+	}
+	res, err := NewRunner(provider, reader, &recordingProgress{}).Run(context.Background(), task)
+	if err != nil {
+		t.Fatalf("expected 3 obs + 2 MCP + summary (11 trace events) to succeed, got: %v", err)
+	}
+	if len(res.Trace) != 11 {
+		t.Fatalf("expected 11 trace events, got %d: %+v", len(res.Trace), res.Trace)
+	}
+}
+
+type largeObservationReader struct {
+	obs Observation
+}
+
+func (r *largeObservationReader) Observe(_ context.Context, _ Task, _ ObservationKind) (Observation, error) {
+	return r.obs, nil
+}
+
+func TestRunnerHandlesLargeObservation30To64KiBAndCompactsChildEvidence(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	logLines := make([]string, 0, 55)
+	for i := 0; i < 55; i++ {
+		logLines = append(logLines, fmt.Sprintf("2026-12-20T04:00:%02dZ ERROR order-api 内存分配异常导致 OOMKilled 详情=%s", i%60, strings.Repeat("排查日志内容", 42)))
+	}
+	largeObs := Observation{
+		Output: map[string]any{
+			"status":       "CrashLoopBackOff",
+			"ready":        "0/2",
+			"oomKilled":    true,
+			"restartCount": 7,
+			"logs":         logLines,
+		},
+		ResourceRef: []string{"order-api-pod-1", "order-api-pod-2"},
+		SpillRef:    "spill-large-1",
+	}
+	raw, err := json.Marshal(largeObs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= 30_000 || len(raw) >= 64*1024 {
+		t.Fatalf("test fixture must be in 30..64 KiB range, got %d bytes", len(raw))
+	}
+
+	provider := &sequenceProvider{
+		parentTurns: [][]llm.StreamEvent{
+			{
+				{Type: llm.SEToolUseStart, ToolID: "obs-large", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"readiness"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "team-large", ToolName: "delegate_sre_team"},
+				{Type: llm.SEToolInputJSON, Text: `{"delegations":[{"agent_type":"diagnostician","prompt":"定位根因"},{"agent_type":"recovery_reviewer","prompt":"检查恢复安全性"}]}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SETextDelta, Text: "order-api 因 OOMKilled 进入 CrashLoopBackOff，建议调高内存限制。"},
+				{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 40, OutputTokens: 25}},
+				{Type: llm.SEMessageStop},
+			},
+		},
+	}
+	task := Task{
+		ID: "T-large-obs", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "分析 order-api 大日志观测", Observation: Readiness,
+	}
+	res, err := NewRunner(provider, &largeObservationReader{obs: largeObs}, &recordingProgress{}).Run(context.Background(), task)
+	if err != nil {
+		t.Fatalf("expected 30-64 KiB observation to succeed without Norma truncation or delegation limit failure, got: %v", err)
+	}
+	if res.SpillRef != "spill-large-1" || len(res.AgentTeam) != 2 {
+		t.Fatalf("unexpected result for large observation: %+v", res)
+	}
+	if len(provider.childPrompts) != 2 {
+		t.Fatalf("expected 2 child agent prompts, got %d", len(provider.childPrompts))
+	}
+	for i, childPrompt := range provider.childPrompts {
+		if !utf8.ValidString(childPrompt) {
+			t.Fatalf("child prompt %d contains invalid UTF-8", i)
+		}
+		idx := strings.Index(childPrompt, "\n{")
+		if idx < 0 {
+			t.Fatalf("child prompt %d missing JSON evidence block", i)
+		}
+		evidenceBlock := childPrompt[idx+1:]
+		if len(evidenceBlock) > maxChildEvidenceBytes {
+			t.Fatalf("child prompt %d evidence exceeded %d bytes: got %d", i, maxChildEvidenceBytes, len(evidenceBlock))
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(evidenceBlock), &parsed); err != nil {
+			t.Fatalf("child prompt %d evidence is not valid JSON: %v", i, err)
+		}
+		if truncated, _ := parsed["truncated"].(bool); !truncated {
+			t.Fatalf("expected compacted child evidence to carry truncated=true marker, got keys=%v", parsed)
+		}
+		outMap, _ := parsed["output"].(map[string]any)
+		if outMap["status"] != "CrashLoopBackOff" {
+			t.Fatalf("expected compacted child evidence to preserve key status field, got %#v", outMap)
+		}
+	}
+}
+
+type flakyMCPReader struct {
+	fakeReader
+	attempts int
+}
+
+func (r *flakyMCPReader) CallMCP(_ context.Context, _ Task, serverID, toolName string, arguments map[string]any) (map[string]any, error) {
+	r.attempts++
+	if r.attempts == 1 {
+		return nil, errors.New("temporary MCP backend timeout")
+	}
+	return map[string]any{
+		"serverId": serverID, "toolName": toolName, "content": map[string]any{"q": arguments["q"], "ok": true},
+	}, nil
+}
+
+func TestRunnerHandlesToolResultErrorGracefullyWithoutGhostTrace(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	reader := &flakyMCPReader{}
+	provider := &sequenceProvider{
+		parentTurns: [][]llm.StreamEvent{
+			// 1. Primary observation succeeds.
+			{
+				{Type: llm.SEToolUseStart, ToolID: "obs-1", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"readiness"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// 2. First MCP call fails (tool.Errorf -> IsError=true); must NOT crash or add ghost trace.
+			{
+				{Type: llm.SEToolUseStart, ToolID: "mcp-fail", ToolName: "query_mcp_tool"},
+				{Type: llm.SEToolInputJSON, Text: `{"serverId":"mcp-1234","toolName":"query_promql","arguments":{"q":"bad"}}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// 3. Second MCP call succeeds.
+			{
+				{Type: llm.SEToolUseStart, ToolID: "mcp-ok", ToolName: "query_mcp_tool"},
+				{Type: llm.SEToolInputJSON, Text: `{"serverId":"mcp-1234","toolName":"query_promql","arguments":{"q":"up"}}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// 4. First delegate_sre_team has duplicate role (tool.Errorf -> IsError=true); must NOT crash or lock hasDelegation.
+			{
+				{Type: llm.SEToolUseStart, ToolID: "team-bad", ToolName: "delegate_sre_team"},
+				{Type: llm.SEToolInputJSON, Text: `{"delegations":[{"agent_type":"diagnostician","prompt":"检查"},{"agent_type":"diagnostician","prompt":"重复"}]}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// 5. Retried delegate_sre_team with both fixed roles succeeds.
+			{
+				{Type: llm.SEToolUseStart, ToolID: "team-ok", ToolName: "delegate_sre_team"},
+				{Type: llm.SEToolInputJSON, Text: `{"delegations":[{"agent_type":"diagnostician","prompt":"检查异常"},{"agent_type":"recovery_reviewer","prompt":"复核安全"}]}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// 6. Final summary.
+			{
+				{Type: llm.SETextDelta, Text: "已从可恢复工具错误中恢复并完成诊断。"},
+				{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 25, OutputTokens: 15}},
+				{Type: llm.SEMessageStop},
+			},
+		},
+	}
+	task := Task{
+		ID: "T-tool-recover", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "排查 order-api", Observation: Readiness,
+		MCPTools: []MCPTool{{ServerID: "mcp-1234", ServerName: "prom", Name: "query_promql", Description: "Read PromQL"}},
+	}
+	res, err := NewRunner(provider, reader, &recordingProgress{}).Run(context.Background(), task)
+	if err != nil {
+		t.Fatalf("expected recoverable tool.Errorf errors to succeed on retry, got: %v", err)
+	}
+	// Expect exactly 1 observation pair (2) + 1 successful MCP pair (2) + 1 summary (1) = 5 trace items.
+	if len(res.Trace) != 5 {
+		t.Fatalf("expected 5 trace entries without ghost failed MCP call, got %d: %+v", len(res.Trace), res.Trace)
+	}
+	if res.Trace[2].Kind != "mcp_tool_call" || res.Trace[3].Kind != "mcp_tool_observation" {
+		t.Fatalf("expected single successful MCP trace pair, got %+v", res.Trace)
+	}
+	argsMap, _ := res.Trace[2].Arguments["arguments"].(map[string]any)
+	if argsMap["q"] != "up" {
+		t.Fatalf("ghost failed MCP call leaked into trace: %+v", res.Trace[2])
+	}
+}
+
+func TestRunnerAndChildAgentAggregateMultiTurnMaxTokensContinuations(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	provider := &sequenceProvider{
+		parentTurns: [][]llm.StreamEvent{
+			// Tool turn with narration text that must NOT bleed into final summary.
+			{
+				{Type: llm.SETextDelta, Text: "先收集主观测。"},
+				{Type: llm.SEToolUseStart, ToolID: "obs-1", ToolName: "observe_demo_app"},
+				{Type: llm.SEToolInputJSON, Text: `{"observation":"readiness"}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SEToolUseStart, ToolID: "team-1", ToolName: "delegate_sre_team"},
+				{Type: llm.SEToolInputJSON, Text: `{"delegations":[{"agent_type":"diagnostician","prompt":"检查"},{"agent_type":"recovery_reviewer","prompt":"复核"}]}`},
+				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				{Type: llm.SEMessageStop},
+			},
+			// Final answer split across two turns via max_tokens (OpenAI finish_reason: "length").
+			{
+				{Type: llm.SETextDelta, Text: `{"summary":"第一段完整诊断：`},
+				{Type: llm.SEMessageDelta, StopReason: "max_tokens", Usage: llm.Usage{InputTokens: 10, OutputTokens: 10}},
+				{Type: llm.SEMessageStop},
+			},
+			{
+				{Type: llm.SETextDelta, Text: `第二段续写完成。","suggestion":{"kind":"rollback_image"}}`},
+				{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 12, OutputTokens: 11}},
+				{Type: llm.SEMessageStop},
+			},
+		},
+		childTurnsByKey: map[string][][]llm.StreamEvent{
+			// Child 1 (diagnostician) split across two max_tokens turns.
+			"检查": {
+				{
+					{Type: llm.SETextDelta, Text: "子智能体第一段、"},
+					{Type: llm.SEMessageDelta, StopReason: "max_tokens", Usage: llm.Usage{InputTokens: 5, OutputTokens: 5}},
+					{Type: llm.SEMessageStop},
+				},
+				{
+					{Type: llm.SETextDelta, Text: "子智能体续写第二段。"},
+					{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 6, OutputTokens: 4}},
+					{Type: llm.SEMessageStop},
+				},
+			},
+			// Child 2 (recovery_reviewer) single normal turn.
+			"复核": {
+				{
+					{Type: llm.SETextDelta, Text: "恢复复核正常。"},
+					{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 5, OutputTokens: 4}},
+					{Type: llm.SEMessageStop},
+				},
+			},
+		},
+	}
+
+	task := Task{
+		ID: "T-max-tokens", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "排查 order-api", Observation: Readiness,
+	}
+	res, err := NewRunner(provider, &fakeReader{}, &recordingProgress{}).Run(context.Background(), task)
+	if err != nil {
+		t.Fatalf("multi-turn max_tokens continuation failed: %v", err)
+	}
+	wantSummary := "第一段完整诊断：第二段续写完成。"
+	if res.Summary != wantSummary {
+		t.Fatalf("expected aggregated summary %q, got %q", wantSummary, res.Summary)
+	}
+	if res.Suggestion == nil || res.Suggestion.Kind != "rollback_image" {
+		t.Fatalf("expected suggestion parsed from aggregated JSON across max_tokens turns, got %+v", res.Suggestion)
+	}
+	foundAggregatedChild := false
+	for _, report := range res.AgentTeam {
+		if report.Summary == "子智能体第一段、子智能体续写第二段。" {
+			foundAggregatedChild = true
+		}
+		if strings.Count(report.Summary, "子智能体续写第二段。") > 1 {
+			t.Fatalf("child summary duplicated trailing segment: %q", report.Summary)
+		}
+	}
+	if !foundAggregatedChild {
+		t.Fatalf("expected child agent to aggregate max_tokens continuation, got %+v", res.AgentTeam)
+	}
+}
+
+func TestTaskValidateUTF8AttachmentsAndMCPTools(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	baseTask := func() Task {
+		return Task{
+			ID: "T-validate-1", LeaseToken: "0123456789abcdef0123456789abcdef",
+			Namespace: "demo-app", Target: "order-api", Objective: "检查", Observation: Readiness,
+		}
+	}
+
+	// 60 Chinese runes = 180 bytes (> 120 bytes, <= 120 runes): MUST pass!
+	taskChineseName := baseTask()
+	taskChineseName.Attachments = []TaskAttachment{{
+		Name:    strings.Repeat("汉", 60),
+		Kind:    "text",
+		Size:    10,
+		Content: "ok",
+	}}
+	if err := taskChineseName.Validate(); err != nil {
+		t.Fatalf("60-rune Chinese attachment name should be valid, got: %v", err)
+	}
+
+	// 121 Chinese runes: MUST fail!
+	taskTooLongName := baseTask()
+	taskTooLongName.Attachments = []TaskAttachment{{
+		Name:    strings.Repeat("汉", 121),
+		Kind:    "text",
+		Size:    10,
+		Content: "ok",
+	}}
+	if err := taskTooLongName.Validate(); err == nil {
+		t.Fatal("121-rune Chinese attachment name should fail validation")
+	}
+
+	// MCPTools validation cases:
+	// Too many (> 8)
+	tooManyMCP := baseTask()
+	for i := 0; i < 9; i++ {
+		tooManyMCP.MCPTools = append(tooManyMCP.MCPTools, MCPTool{
+			ServerID: fmt.Sprintf("srv-%02d", i), ServerName: "s", Name: fmt.Sprintf("read_%d", i),
+		})
+	}
+	if tooManyMCP.Validate() == nil {
+		t.Fatal("more than 8 MCP tools should fail validation")
+	}
+
+	// Invalid serverId
+	badServerID := baseTask()
+	badServerID.MCPTools = []MCPTool{{ServerID: "bad server!", ServerName: "s", Name: "query_metrics"}}
+	if badServerID.Validate() == nil {
+		t.Fatal("invalid MCP serverId should fail validation")
+	}
+
+	// Mutating tool name
+	mutatingTool := baseTask()
+	mutatingTool.MCPTools = []MCPTool{{ServerID: "mcp-1234", ServerName: "s", Name: "delete_pod"}}
+	if mutatingTool.Validate() == nil {
+		t.Fatal("mutating MCP tool name should fail validation")
+	}
+
+	// Duplicate serverId + name
+	dupMCP := baseTask()
+	dupMCP.MCPTools = []MCPTool{
+		{ServerID: "mcp-1234", ServerName: "s", Name: "query_promql"},
+		{ServerID: "mcp-1234", ServerName: "s", Name: "query_promql"},
+	}
+	if dupMCP.Validate() == nil {
+		t.Fatal("duplicate MCP tool should fail validation")
+	}
+
+	// Description > 600 runes
+	longMCPDesc := baseTask()
+	longMCPDesc.MCPTools = []MCPTool{{
+		ServerID: "mcp-1234", ServerName: "s", Name: "query_promql", Description: strings.Repeat("测", 601),
+	}}
+	if longMCPDesc.Validate() == nil {
+		t.Fatal("oversized MCP tool description should fail validation")
+	}
+}
+
+func TestRunnerTruncatesPromptWithAttachmentsOnUTF8RuneBoundary(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	// Test all 3 byte alignments so naive [:11_500] is guaranteed to split a 3-byte Chinese rune.
+	for pad := 0; pad < 3; pad++ {
+		provider := &scriptedProvider{}
+		task := Task{
+			ID: "T-utf8-cut", LeaseToken: "0123456789abcdef0123456789abcdef",
+			Namespace: "demo-app", Target: "order-api",
+			Objective:   strings.Repeat("a", pad) + "排查中文附件截断问题",
+			Observation: Readiness,
+			Attachments: []TaskAttachment{
+				{Name: "a.log", Kind: "text", Size: 6000, Content: strings.Repeat("中", 2000)},
+				{Name: "b.log", Kind: "text", Size: 6000, Content: strings.Repeat("文", 2000)},
+			},
+		}
+		if _, err := NewRunner(provider, &fakeReader{}, &recordingProgress{}).Run(context.Background(), task); err != nil {
+			t.Fatalf("pad=%d: runner with large Chinese attachments failed: %v", pad, err)
+		}
+		if len(provider.parentMessages) == 0 {
+			t.Fatalf("pad=%d: expected parent messages to be recorded", pad)
+		}
+		foundUser := false
+		for _, msg := range provider.parentMessages[0] {
+			if msg.Role == llm.RoleUser {
+				for _, block := range msg.Content {
+					if strings.Contains(block.Text, "[Operator Attached Context]") {
+						foundUser = true
+						if !utf8.ValidString(block.Text) {
+							t.Fatalf("pad=%d: truncated prompt input contains invalid UTF-8 bytes", pad)
+						}
+						if len(block.Text) > 11_500 {
+							t.Fatalf("pad=%d: truncated prompt input exceeded 11500 bytes: got %d", pad, len(block.Text))
+						}
+					}
+				}
+			}
+		}
+		if !foundUser {
+			t.Fatalf("pad=%d: did not find operator attachment user message", pad)
+		}
+	}
+}
+
+func TestRunnerThinkingLevelBoundsObservationToolAndPromptBeforeSetup(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+
+	// ThinkingLevel = "none" with 3 allowed observations must restrict both tool and prompt to 1 observation.
+	providerNone := &scriptedProvider{}
+	taskNone := Task{
+		ID: "T-think-none", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "检查", Observation: Readiness,
+		AllowedObservations: []ObservationKind{Readiness, Events, Logs},
+		ThinkingLevel:       "none",
+	}
+	if _, err := NewRunner(providerNone, &fakeReader{}, &recordingProgress{}).Run(context.Background(), taskNone); err != nil {
+		t.Fatalf("none thinking level failed: %v", err)
+	}
+	sysNone := strings.Join(providerNone.parentSystems[0], "\n")
+	if !strings.Contains(sysNone, "Call observe_demo_app exactly once") {
+		t.Fatalf("expected single-observation prompt for thinkingLevel=none, got: %s", sysNone)
+	}
+	noneTool := observationTool(taskNone, &drilldownReader{})
+	if _, err := noneTool.Call(context.Background(), json.RawMessage(`{"observation":"readiness"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if dec := noneTool.CheckPermissions(context.Background(), json.RawMessage(`{"observation":"events"}`), permission.Context{Mode: permission.ModePlan}); dec.Behavior != permission.Deny {
+		t.Fatalf("expected thinkingLevel=none observationTool to deny second observation, got %+v", dec)
+	}
+
+	// ThinkingLevel = "low" with 3 allowed observations must restrict both tool and prompt to 2 observations.
+	providerLow := &scriptedProvider{}
+	taskLow := Task{
+		ID: "T-think-low", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "检查", Observation: Readiness,
+		AllowedObservations: []ObservationKind{Readiness, Events, Logs},
+		ThinkingLevel:       "low",
+	}
+	if _, err := NewRunner(providerLow, &fakeReader{}, &recordingProgress{}).Run(context.Background(), taskLow); err != nil {
+		t.Fatalf("low thinking level failed: %v", err)
+	}
+	sysLow := strings.Join(providerLow.parentSystems[0], "\n")
+	if !strings.Contains(sysLow, "maximum 2 total observations") {
+		t.Fatalf("expected maximum 2 total observations in prompt for thinkingLevel=low, got: %s", sysLow)
+	}
+	lowTool := observationTool(taskLow, &drilldownReader{})
+	if _, err := lowTool.Call(context.Background(), json.RawMessage(`{"observation":"readiness"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lowTool.Call(context.Background(), json.RawMessage(`{"observation":"events"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if dec := lowTool.CheckPermissions(context.Background(), json.RawMessage(`{"observation":"logs"}`), permission.Context{Mode: permission.ModePlan}); dec.Behavior != permission.Deny {
+		t.Fatalf("expected thinkingLevel=low observationTool to deny third observation, got %+v", dec)
+	}
+}
+
+func TestTaskValidateMCPMutationParityAndObjectiveRunes(t *testing.T) {
+	t.Setenv("PODPOND_ALLOWED_NAMESPACE", "demo-app")
+	base := func() Task {
+		return Task{
+			ID: "T-validate-1", LeaseToken: "0123456789abcdef0123456789abcdef",
+			Namespace: "demo-app", Target: "order-api", Objective: "检查 order-api", Observation: Readiness,
+		}
+	}
+
+	// Whitespace-only objective must fail; 3000 CJK runes (9000 bytes <= 8000 runes) must pass; 8001 runes must fail.
+	blank := base()
+	blank.Objective = "   \t\n  "
+	if err := blank.Validate(); err == nil {
+		t.Fatal("expected whitespace-only objective to fail validation")
+	}
+	cjkOK := base()
+	cjkOK.Objective = strings.Repeat("排", 3000)
+	if err := cjkOK.Validate(); err != nil {
+		t.Fatalf("expected 3000 CJK runes objective to pass, got %v", err)
+	}
+	tooLong := base()
+	tooLong.Objective = strings.Repeat("排", 8001)
+	if err := tooLong.Validate(); err == nil {
+		t.Fatal("expected 8001-rune objective to fail validation")
+	}
+
+	// Mutation tool blocking must match Python/TS across delimiters, camelCase, execute, and run_cmd.
+	blockedNames := []string{
+		"k8s.delete", "pods:patch", "cluster/exec", "deletePod", "executeCommand",
+		"runCommand", "run_cmd", "K8SResetScale", "pod/WriteConfig", "rollbackRelease",
+	}
+	for _, name := range blockedNames {
+		task := base()
+		task.MCPTools = []MCPTool{{ServerID: "mcp-srv1", ServerName: "srv", Name: name}}
+		if err := task.Validate(); err == nil {
+			t.Fatalf("expected mutating MCP tool %q to be rejected", name)
+		}
+	}
+
+	// Legitimate read-only names containing substrings of blocked words must remain allowed.
+	allowedNames := []string{
+		"get_dataset", "query.promql", "k8s:listPods", "metrics/describe_offset", "read_execution_history",
+	}
+	for _, name := range allowedNames {
+		task := base()
+		task.MCPTools = []MCPTool{{ServerID: "mcp-srv1", ServerName: "srv", Name: name}}
+		if err := task.Validate(); err != nil {
+			t.Fatalf("expected read-only MCP tool %q to pass, got %v", name, err)
+		}
+	}
+}
+
+type oversizedMCPReader struct{}
+
+func (r *oversizedMCPReader) Observe(_ context.Context, _ Task, _ ObservationKind) (Observation, error) {
+	return Observation{Output: map[string]any{"ok": true}, ResourceRef: []string{"order-api-1"}}, nil
+}
+
+func (r *oversizedMCPReader) CallMCP(_ context.Context, _ Task, _, _ string, _ map[string]any) (map[string]any, error) {
+	return map[string]any{"blob": strings.Repeat("x", 50*1024)}, nil
+}
+
+func TestMCPToolOversizedResponseReturnsFatalError(t *testing.T) {
+	task := Task{
+		ID: "T-mcp-big", LeaseToken: "0123456789abcdef0123456789abcdef",
+		Namespace: "demo-app", Target: "order-api", Objective: "检查", Observation: Readiness,
+		MCPTools: []MCPTool{{ServerID: "mcp-srv1", ServerName: "srv", Name: "query_promql"}},
+	}
+	toolInstance := mcpQueryTool(task, &oversizedMCPReader{}, func() bool { return true })
+	_, err := toolInstance.Call(context.Background(), json.RawMessage(`{"serverId":"mcp-srv1","toolName":"query_promql","arguments":{}}`), nil)
+	if err == nil {
+		t.Fatal("expected oversized MCP response to return a real Go error to avoid trace/server cursor mismatch")
 	}
 }

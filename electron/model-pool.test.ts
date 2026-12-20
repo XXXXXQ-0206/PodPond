@@ -65,6 +65,18 @@ describe('balance response parsing', () => {
     expect(info.supported).toBe(false);
     expect(info.available).toBe(true);
   });
+
+  it('treats HTTP 403 on /user/balance as balance-unavailable without disabling inference and preserves 401 as invalid', () => {
+    const forbidden = parseBalanceResponse(403, 'Forbidden', '2026-11-27T06:00:00Z');
+    expect(forbidden.supported).toBe(false);
+    expect(forbidden.available).toBe(true);
+    expect(forbidden.error).toContain('403');
+
+    const unauthorized = parseBalanceResponse(401, 'Unauthorized', '2026-11-27T06:00:00Z');
+    expect(unauthorized.supported).toBe(true);
+    expect(unauthorized.available).toBe(false);
+    expect(unauthorized.error).toContain('401');
+  });
 });
 
 describe('same-provider key pool and cross-provider failover execution', () => {
@@ -168,5 +180,37 @@ describe('same-provider key pool and cross-provider failover execution', () => {
 
     expect(tried).toEqual(['deepseek:ds-k1', 'backup-qwen:qw-k1']);
     expect(result.usedProfileId).toBe('backup-qwen');
+  });
+
+  it('short-circuits immediately on AbortSignal cancellation without tainting keys or failing over', async () => {
+    const store = sampleStore();
+    const controller = new AbortController();
+    const tried: string[] = [];
+    let persistedCount = 0;
+
+    await expect(
+      executeWithPoolFailover(
+        store,
+        async ({ profile, keyEntry }) => {
+          tried.push(`${profile.id}:${keyEntry.id}`);
+          controller.abort();
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          throw err;
+        },
+        {
+          signal: controller.signal,
+          persistStore: async () => {
+            persistedCount += 1;
+          },
+        } as Parameters<typeof executeWithPoolFailover>[2],
+      ),
+    ).rejects.toThrow();
+
+    expect(tried).toEqual(['deepseek:ds-k1']);
+    expect(persistedCount).toBe(0);
+    expect(store.profiles[0].keys[0].status).toBe('ready');
+    expect(store.profiles[0].keys[0].lastError).toBeUndefined();
+    expect(store.profiles[1].keys[0].lastError).toBeUndefined();
   });
 });

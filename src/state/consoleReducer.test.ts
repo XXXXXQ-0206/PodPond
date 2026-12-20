@@ -54,4 +54,60 @@ describe('consoleReducer', () => {
     expect(consoleReducer(next, { type: 'stream.event', event })).toBe(next);
     expect(next.snapshot.threads).toHaveLength(state.snapshot.threads.length);
   });
+
+  it('deduplicates auditLogs by id and bounds auditLogs and routerTimeline growth', () => {
+    const base = structuredClone(initialSnapshot);
+    base.cursor = '100';
+    let state = createInitialState(base);
+
+    // Policy update via dedicated action keeps snapshot.cursor untouched
+    const withPolicy = consoleReducer(state, {
+      type: 'policy.set',
+      policy: { mode: 'full_auto', timeoutSeconds: 30 },
+    });
+    expect(withPolicy.snapshot.authorizationPolicy).toEqual({ mode: 'full_auto', timeoutSeconds: 30 });
+    expect(withPolicy.snapshot.cursor).toBe('100');
+
+    // Duplicate audit id across distinct event ids should deduplicate
+    state = consoleReducer(state, {
+      type: 'stream.event',
+      event: {
+        id: 'ev-a1', timestamp: '2026-11-24T00:00:01Z', type: 'audit.appended',
+        payload: { id: 'audit-dup', time: '00:00:01', actor: 'sre', thread: 'T-104', tool: 't', target: 'order-api', risk: 'READ_ONLY', decision: 'COMPLETED', detail: 'first' },
+      },
+    });
+    state = consoleReducer(state, {
+      type: 'stream.event',
+      event: {
+        id: 'ev-a2', timestamp: '2026-11-24T00:00:02Z', type: 'audit.appended',
+        payload: { id: 'audit-dup', time: '00:00:02', actor: 'sre', thread: 'T-104', tool: 't', target: 'order-api', risk: 'READ_ONLY', decision: 'COMPLETED', detail: 'updated' },
+      },
+    });
+    expect(state.snapshot.auditLogs.filter(a => a.id === 'audit-dup')).toHaveLength(1);
+    expect(state.snapshot.auditLogs[0].detail).toBe('updated');
+
+    // Cap auditLogs at 300
+    for (let i = 0; i < 320; i++) {
+      state = consoleReducer(state, {
+        type: 'stream.event',
+        event: {
+          id: `ev-cap-${i}`, timestamp: '2026-11-24T00:00:03Z', type: 'audit.appended',
+          payload: { id: `audit-${i}`, time: '00:00:03', actor: 'sre', thread: 'T-104', tool: 't', target: 'order-api', risk: 'READ_ONLY', decision: 'COMPLETED', detail: `row-${i}` },
+        },
+      });
+    }
+    expect(state.snapshot.auditLogs.length).toBeLessThanOrEqual(300);
+
+    // Cap routerTimeline at 500
+    for (let i = 0; i < 520; i++) {
+      state = consoleReducer(state, {
+        type: 'stream.event',
+        event: {
+          id: `ev-rt-${i}`, timestamp: '2026-11-24T00:00:04Z', type: 'router.item',
+          payload: { id: `rt-${i}`, kind: 'message', role: 'router', text: `msg-${i}`, timestamp: '00:00:04' },
+        },
+      });
+    }
+    expect((state.snapshot.routerTimeline ?? []).length).toBeLessThanOrEqual(500);
+  });
 });

@@ -37,6 +37,18 @@ const mockSources = {
   策略引擎: 'policy', 运行时观测: 'history', 工作区: 'workspace', 沙箱终端: 'terminal',
 } as const;
 
+function sourceMeta(source: string) {
+  return Object.prototype.hasOwnProperty.call(sources, source)
+    ? sources[source as keyof typeof sources]
+    : sources.history;
+}
+
+function riskMeta(risk: string) {
+  return Object.prototype.hasOwnProperty.call(risks, risk)
+    ? risks[risk as keyof typeof risks]
+    : risks.unknown;
+}
+
 type Entry = Omit<ToolCapability, 'label' | 'state' | 'risk' | 'source'> & {
   state: keyof typeof stateLabels;
   risk: ToolRisk;
@@ -111,7 +123,7 @@ function toolScope(tool: Entry) {
 }
 
 function ToolState({ state }: { state: Entry['state'] }) {
-  return <span className={`tool-state ${state}`}><i aria-hidden="true" />{stateLabels[state]}</span>;
+  return <span className={`tool-state ${state}`}><i aria-hidden="true" />{stateLabels[state] ?? '未知'}</span>;
 }
 
 const liveSchemas: Record<string, Record<string, string>> = {
@@ -182,8 +194,8 @@ function ToolDetail({ tool, uses, names, targets, runTool, close, onOpenIncident
       </header>
       <div className="tool-detail-body">
         <dl className="tool-fields">
-          <div><dt>来源</dt><dd>{sources[tool.source].label}</dd></div>
-          <div><dt>风险</dt><dd><StatusBadge tone={risks[tool.risk].tone}>{risks[tool.risk].label}</StatusBadge></dd></div>
+          <div><dt>来源</dt><dd>{sourceMeta(tool.source).label}</dd></div>
+          <div><dt>风险</dt><dd><StatusBadge tone={riskMeta(tool.risk).tone}>{riskMeta(tool.risk).label}</StatusBadge></dd></div>
           <div><dt>可调用角色</dt><dd>{toolActors(tool)}</dd></div>
           <div><dt>作用范围</dt><dd><code>{toolScope(tool)}</code></dd></div>
           <div><dt>状态</dt><dd><ToolState state={tool.state} /></dd></div>
@@ -237,6 +249,7 @@ export function ToolsPage({ selectedTool, onOpenIncident }: {
   const [mcpArgsText, setMcpArgsText] = useState<Record<string, string>>({});
   const [mcpResults, setMcpResults] = useState<Record<string, McpToolResult>>({});
   const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({});
+  const [mcpBusy, setMcpBusy] = useState<Record<string, boolean>>({});
   useEffect(() => {
     if (!mcpBridge) return;
     let active = true;
@@ -245,18 +258,26 @@ export function ToolsPage({ selectedTool, onOpenIncident }: {
   }, [mcpBridge]);
   async function invokeMcp(tool: McpToolInfo) {
     const key = tool.serverId + ':' + tool.name;
+    if (mcpBusy[key]) return;
+    setMcpBusy(prev => ({ ...prev, [key]: true }));
     setMcpErrors(prev => ({ ...prev, [key]: '' }));
     try {
       const raw = (mcpArgsText[key] ?? '').trim();
-      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const parsed: unknown = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('JSON 参数必须为对象，例如 {"query":"up"}');
+      }
+      const argsObj = parsed as Record<string, unknown>;
       const res = mcpBridge
-        ? await mcpBridge.callTool(tool.serverId, tool.name, parsed)
+        ? await mcpBridge.callTool(tool.serverId, tool.name, argsObj)
         : api.callRelayMcp
-          ? await api.callRelayMcp({ serverId: tool.serverId, toolName: tool.name, arguments: parsed })
+          ? await api.callRelayMcp({ serverId: tool.serverId, toolName: tool.name, arguments: argsObj })
           : (() => { throw new Error('当前未连接到可用的 MCP 通道'); })();
       setMcpResults(prev => ({ ...prev, [key]: res }));
     } catch (cause) {
       setMcpErrors(prev => ({ ...prev, [key]: cause instanceof Error ? cause.message : 'MCP 调用失败' }));
+    } finally {
+      setMcpBusy(prev => ({ ...prev, [key]: false }));
     }
   }
   useEffect(() => { setDetailName(selectedTool); }, [selectedTool]);
@@ -294,9 +315,9 @@ export function ToolsPage({ selectedTool, onOpenIncident }: {
     return catalog;
   }, [calls, inventory, isMock]);
   const term = query.trim().toLocaleLowerCase();
-  const shown = entries.filter(tool => (risk === 'all' || risk === tool.risk) &&
-    [tool.id, tool.description, sources[tool.source].label, toolActors(tool), toolScope(tool)]
-      .some(value => value.toLocaleLowerCase().includes(term)));
+  const shown = useMemo(() => entries.filter(tool => (risk === 'all' || risk === tool.risk) &&
+    (!term || [tool.id, tool.description, sourceMeta(tool.source).label, toolActors(tool), toolScope(tool)]
+      .some(value => value.toLocaleLowerCase().includes(term)))), [entries, risk, term]);
   const detail = entries.find(tool => tool.id === detailName) ?? entries.find(tool =>
     detailName && tool.traceNames?.includes(detailName));
   const runTool = api.runTool?.bind(api);
@@ -328,9 +349,9 @@ export function ToolsPage({ selectedTool, onOpenIncident }: {
       <h2 className="tool-list-heading">工具目录 <span>{shown.length}</span></h2>
       {shown.length > 0 ? <div className="tool-grid">
         {shown.map(tool => {
-          const { icon: Icon, label } = sources[tool.source];
+          const { icon: Icon, label } = sourceMeta(tool.source);
           const callCount = usesOf(tool, calls).length;
-          const { tone, label: riskLabel } = risks[tool.risk];
+          const { tone, label: riskLabel } = riskMeta(tool.risk);
           return <article key={tool.id} className="tool-card">
             <header>
               <span className="tool-icon"><Icon size={18} aria-hidden="true" /></span>
@@ -368,7 +389,9 @@ export function ToolsPage({ selectedTool, onOpenIncident }: {
               {res && <pre className="tool-note" style={{ maxHeight: 160, overflow: 'auto', margin: 0 }}>{JSON.stringify(res.content, null, 2)}</pre>}
               <footer>
                 <StatusBadge tone="info">MCP 只读</StatusBadge>
-                <Button type="button" variant="secondary" onClick={() => void invokeMcp(tool)}>调用检查</Button>
+                <Button type="button" variant="secondary" disabled={Boolean(mcpBusy[key])} onClick={() => void invokeMcp(tool)}>
+                  {mcpBusy[key] ? '调用中…' : '调用检查'}
+                </Button>
               </footer>
             </article>;
           })}

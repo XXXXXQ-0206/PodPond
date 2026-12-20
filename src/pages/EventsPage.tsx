@@ -53,13 +53,13 @@ export function EventsPage({ onOpenApproval, onOpenTool, history, onCloseHistory
   const incident = focused?.root;
   const descendants = focused?.tasks.slice(1) ?? [];
   const needle = query.trim().toLowerCase();
-  const visible = incidents.map(entry => ({ ...entry, displayStatus: groupDisplayStatus(entry.status, entry.tasks, availability) }))
+  const visible = useMemo(() => incidents.map(entry => ({ ...entry, displayStatus: groupDisplayStatus(entry.status, entry.tasks, availability) }))
     .filter(entry => (status === 'all' ||
       (status === 'active' && entry.status !== 'resolved') ||
       (status === 'attention' && threadNeedsAttention(entry.displayStatus)) ||
       (status === 'resolved' && entry.status === 'resolved' && !threadNeedsAttention(entry.displayStatus)) ||
       (status === 'pending_approval' && entry.status === 'pending_approval')) &&
-      entry.tasks.some(thread => incidentSearchText(thread, assignedWorkerName(thread, workerNames)).includes(needle)));
+      (!needle || entry.tasks.some(thread => incidentSearchText(thread, assignedWorkerName(thread, workerNames)).includes(needle)))), [incidents, availability, status, needle, workerNames]);
 
   return <>
     <div className="page-header">
@@ -114,7 +114,7 @@ export function EventsPage({ onOpenApproval, onOpenTool, history, onCloseHistory
         <PostMortemPanel thread={incident} status={focused?.status} relatedThreads={descendants} workerNames={workerNames} onOpenApproval={onOpenApproval} />
       </aside>
     </main>
-    {spillRef && <SpillLogDrawer refId={spillRef} api={api} onClose={() => setSpillRef('')} />}
+    {spillRef && <SpillLogDrawer key={spillRef} refId={spillRef} api={api} onClose={() => setSpillRef('')} />}
   </>;
 }
 

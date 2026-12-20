@@ -245,4 +245,48 @@ describe('Router worker tree', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="切换至子智能体树状图"]')?.click());
     expect(container.querySelector('.worktree-graph')).not.toBeNull();
   });
+
+  it('catches cancelThread rejection with user feedback and syncs CreateChild target when inventory loads asynchronously', async () => {
+    let resolveTools!: (val: { tools: []; targets: string[] }) => void;
+    const cancelThread = vi.fn().mockRejectedValue(new Error('仅可取消尚在排队中的诊断事务。'));
+    const listTools = vi.fn(() => new Promise<{ tools: []; targets: string[] }>(res => { resolveTools = res; }));
+    const queued = thread('T-queued-1', { status: 'queued', target: 'order-api' });
+
+    const context = {
+      api: { cancelThread, listTools, createDiagnosticTask: vi.fn() },
+      state: { snapshot: { pods: [] } },
+      isMock: false,
+    } as unknown as ConsoleContextValue;
+
+    await act(async () => {
+      root.render(createElement(ConsoleContext.Provider, { value: context },
+        createElement(ThreadList, {
+          view: 'tree', threads: [queued], selectedId: queued.id, onSelect, onSelectAgent,
+          workerNames: new Map([['worker-01', '诊断 Worker 01']]),
+        })));
+    });
+
+    // Click cancel button -> error must be caught and shown in an alert role
+    const cancelBtn = container.querySelector<HTMLButtonElement>('.wt-cancel-queued')!;
+    expect(cancelBtn).toBeTruthy();
+    await act(async () => {
+      cancelBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cancelThread).toHaveBeenCalledWith(queued.id);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('仅可取消尚在排队中的诊断事务');
+
+    // Open CreateChild while pods is empty; then resolve inventory asynchronously
+    const addChildBtn = container.querySelector<HTMLButtonElement>('[aria-label="创建只读子任务"]')!;
+    await act(async () => addChildBtn.click());
+    const targetSelect = container.querySelector<HTMLSelectElement>('[aria-label="子任务工作负载"]')!;
+    expect(targetSelect.value).toBe('');
+
+    await act(async () => {
+      resolveTools({ tools: [], targets: ['redis-store', 'order-api'] });
+      await Promise.resolve();
+    });
+    expect(targetSelect.value).toBe('order-api');
+  });
 });

@@ -135,7 +135,7 @@ const agentRoleLabels: Record<AgentTeamMember['role'], string> = {
 };
 
 export function agentDisplayName(role: AgentTeamMember['role']) {
-  return agentRoleLabels[role];
+  return agentRoleLabels[role] ?? '子智能体';
 }
 
 export const observationLabels: Record<ToolObservation, string> = {
@@ -167,6 +167,13 @@ export const threadStatusPresentation = {
   verifying: { label: '执行与复查中', tone: 'info' },
 } as const satisfies Record<ThreadDisplayStatus, { label: string; tone: string }>;
 
+export function getThreadStatusPresentation(status: string): { label: string; tone: 'critical' | 'warning' | 'healthy' | 'info' | 'pending' | 'error' | 'resolved' } {
+  if (Object.prototype.hasOwnProperty.call(threadStatusPresentation, status)) {
+    return threadStatusPresentation[status as ThreadDisplayStatus];
+  }
+  return { label: '已记录', tone: 'info' };
+}
+
 export function threadDisplayStatus(thread: Thread, availability?: ConsoleAvailability): ThreadDisplayStatus {
   if (thread.status === 'queued') {
     if (thread.retryAt) return 'retrying';
@@ -175,14 +182,16 @@ export function threadDisplayStatus(thread: Thread, availability?: ConsoleAvaila
   } else if (thread.status === 'running' && thread.taskState === 'verifying') {
     return 'verifying';
   } else if (thread.status === 'resolved') {
-    if (thread.outcome) return thread.outcome;
+    if (thread.outcome && Object.prototype.hasOwnProperty.call(threadStatusPresentation, thread.outcome)) {
+      return thread.outcome;
+    }
     if (thread.postMortem?.startsWith('## 诊断中止')) return 'diagnosis_failed';
     const verification = [...thread.steps].reverse().find(step => step.toolCall?.name === 'verify_cluster_health')?.toolCall?.output;
     if (verification?.healthy === true || verification?.ready === true) return 'health_verified';
     if (verification?.healthy === false || verification?.ready === false) return 'verification_failed';
     if (thread.postMortem?.includes('- 结果：K3s 观测未取得数据。')) return 'observation_unavailable';
   }
-  return thread.status;
+  return Object.prototype.hasOwnProperty.call(threadStatusPresentation, thread.status) ? thread.status : 'resolved';
 }
 
 export function threadNeedsAttention(status: ThreadDisplayStatus) {

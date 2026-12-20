@@ -78,7 +78,7 @@ class ConsoleMetrics:
 
         lines.extend((
             "# HELP podpond_http_request_duration_seconds Total request latency accumulated by route.",
-            "# TYPE podpond_http_request_duration_seconds counter",
+            "# TYPE podpond_http_request_duration_seconds summary",
         ))
         for (method, path), total in sorted(dur_sum.items()):
             lines.append(
@@ -140,7 +140,6 @@ def _percentile(values: list[float], ratio: float) -> float:
 def compute_live_benchmark(state: dict, console_metrics: ConsoleMetrics | None = None) -> dict:
     """Aggregate live runtime performance, Fast Path filtering, token usage, and authorization mix."""
     from datetime import datetime, UTC
-    from math import ceil
 
     snapshot = state.get("snapshot", {})
     threads = snapshot.get("threads", [])
@@ -193,10 +192,9 @@ def compute_live_benchmark(state: dict, console_metrics: ConsoleMetrics | None =
     resolved_count = sum(1 for row in threads if row.get("status") == "resolved")
     pending_approvals = sum(1 for row in threads if row.get("pendingApproval"))
 
-    ordered_diag = sorted(thread_durations)
-    p50_ms = ordered_diag[max(0, ceil(len(ordered_diag) * 0.5) - 1)] if ordered_diag else 0.0
-    p95_ms = ordered_diag[max(0, ceil(len(ordered_diag) * 0.95) - 1)] if ordered_diag else 0.0
-    mean_diag_ms = round(sum(ordered_diag) / len(ordered_diag), 1) if ordered_diag else 0.0
+    p50_ms = _percentile(thread_durations, 0.5)
+    p95_ms = _percentile(thread_durations, 0.95)
+    mean_diag_ms = round(sum(thread_durations) / len(thread_durations), 1) if thread_durations else 0.0
     mean_e2e_ms = round(sum(proposal_e2e) / len(proposal_e2e), 1) if proposal_e2e else 0.0
 
     http_total = 0
@@ -219,9 +217,9 @@ def compute_live_benchmark(state: dict, console_metrics: ConsoleMetrics | None =
             "httpRequests": http_total,
         },
         "latency": {
-            "diagnosticCount": len(ordered_diag),
-            "p50Ms": round(p50_ms, 1),
-            "p95Ms": round(p95_ms, 1),
+            "diagnosticCount": len(thread_durations),
+            "p50Ms": p50_ms,
+            "p95Ms": p95_ms,
             "meanMs": mean_diag_ms,
             "proposalE2EMeanMs": mean_e2e_ms,
             "recentSamples": recent_samples,

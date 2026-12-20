@@ -119,6 +119,17 @@ describe('operator tool catalog', () => {
       serverId: 'mcp-1234', toolName: 'query_promql', arguments: {},
     });
     expect(container.textContent).toContain('42');
+
+    const argsInput = container.querySelector<HTMLInputElement>('input[aria-label="query_promql JSON 参数"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(argsInput, '[1, 2, 3]');
+      argsInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    callRelayMcp.mockClear();
+    await act(async () => click('调用检查'));
+    expect(callRelayMcp).not.toHaveBeenCalled();
+    expect(container.querySelector('.mcp-tools-section [role="alert"]')?.textContent).toContain('JSON 参数必须为对象');
   });
 
   it('renders workspace read/write and sandbox tools with guarded risk filtering', async () => {

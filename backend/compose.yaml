@@ -40,7 +40,12 @@ services:
       PODPOND_CLUSTER_MODE: disabled
       PODPOND_DATABASE_URL: ${PODPOND_DATABASE_URL:?Set a local PostgreSQL URL}
       PODPOND_REDIS_URL: ${PODPOND_REDIS_URL:?Set a local Redis URL}
-      PODPOND_DEV_OPERATOR_TOKEN: ${PODPOND_DEV_OPERATOR_TOKEN:?Set a local operator token}
+      # NOTE [BY-DESIGN]: PODPOND_DEV_OPERATOR_TOKEN is restricted to loopback clients (auth.py:_is_loopback).
+      # Host requests routed through Docker bridge NAT arrive with the bridge gateway IP, so configure
+      # PODPOND_OIDC_ISSUER + PODPOND_OIDC_AUDIENCE for containerized API access or run uvicorn directly on the host.
+      PODPOND_DEV_OPERATOR_TOKEN: ${PODPOND_DEV_OPERATOR_TOKEN:-}
+      PODPOND_OIDC_ISSUER: ${PODPOND_OIDC_ISSUER:-}
+      PODPOND_OIDC_AUDIENCE: ${PODPOND_OIDC_AUDIENCE:-}
       PODPOND_ALERTMANAGER_TOKEN: ${PODPOND_ALERTMANAGER_TOKEN:?Set a local webhook token}
     depends_on:
       postgres:

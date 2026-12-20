@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { authorize, discover } from './oidc';
+import { authorize, discover, exchangeTokens, OidcAuthError } from './oidc';
 
 const issuer = 'https://oidc.example.test';
 const config = { apiUrl: 'https://podpond.example.test/api/v1', issuer, clientId: 'podpond-desktop' };
@@ -47,5 +47,39 @@ describe('native OIDC sign-in', () => {
   it('rejects issuer mismatches and remote cleartext token endpoints', async () => {
     await expect(discover(config, async () => Response.json({ ...metadata, issuer: 'https://other.example.test' }))).rejects.toThrow();
     await expect(discover(config, async () => Response.json({ ...metadata, token_endpoint: 'http://oidc.example.test/token' }))).rejects.toThrow();
+  });
+
+  it('throws OidcAuthError on 400/401/403 token responses, propagates AbortSignal, and bounds JSON size', async () => {
+    for (const status of [400, 401, 403]) {
+      await expect(exchangeTokens(
+        metadata.token_endpoint,
+        new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'expired' }),
+        async () => new Response('invalid_grant', { status }),
+      )).rejects.toBeInstanceOf(OidcAuthError);
+    }
+
+    await expect(exchangeTokens(
+      metadata.token_endpoint,
+      new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'ok' }),
+      async () => new Response('bad gateway', { status: 502 }),
+    )).rejects.not.toBeInstanceOf(OidcAuthError);
+
+    const ac = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const fetchWithSignal = vi.fn(async (_url: string, opts?: RequestInit) => {
+      seenSignal = opts?.signal ?? undefined;
+      return Response.json(metadata);
+    });
+    await discover(config, fetchWithSignal, ac.signal);
+    expect(seenSignal).toBeDefined();
+    expect(seenSignal?.aborted).toBe(false);
+    ac.abort();
+    expect(seenSignal?.aborted).toBe(true);
+
+    const oversized = JSON.stringify({ ...metadata, padding: 'x'.repeat(600 * 1024) });
+    await expect(discover(config, async () => new Response(oversized, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))).rejects.toThrow('大小限制');
   });
 });

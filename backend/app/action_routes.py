@@ -101,7 +101,7 @@ class ExecutorPreviewClient:
         if not isinstance(response.get("diff"), list) or not isinstance(response.get("action"), dict):
             raise ExecutorUnavailable
         try:
-            return RemediationAction.from_document(response["action"]), tuple(response["diff"])
+            return RemediationAction.from_document(response["action"], policy=self._policy), tuple(response["diff"])
         except ValueError:
             raise ExecutorUnavailable from None
 

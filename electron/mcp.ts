@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { app, ipcMain, net, type IpcMainInvokeEvent } from "electron";
 import type { McpServerConfig, McpServerState, McpToolInfo, McpToolResult } from "../src/types/controlPlane";
+import { readBoundedText as readBoundedHttpText, writeJsonAtomic } from "./http-utils";
 import {
   assertReadOnlyMcpTool,
   filterReadOnlyMcpTools,
@@ -16,7 +17,13 @@ import {
 
 const RPC_TIMEOUT_MS = 10_000;
 const MAX_STDIO_BYTES = 2 * 1024 * 1024;
+const MAX_HTTP_BYTES = 2 * 1024 * 1024;
 const PROTOCOL_VERSION = "2024-11-05";
+
+const readBoundedText = (response: Response, maxBytes: number) => readBoundedHttpText(response, maxBytes, {
+  fatal: false,
+  sizeError: "MCP HTTP 响应超过体积限制。",
+});
 
 type CachedServer = {
   state: McpServerState;
@@ -40,6 +47,11 @@ async function runStdioRpc(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      try {
+        if (!child.stdin.destroyed) child.stdin.end();
+      } catch {
+        // Ignore pipe errors during teardown.
+      }
       child.kill();
       if (err) reject(err);
       else resolve(responses);
@@ -49,6 +61,9 @@ async function runStdioRpc(
       finish(new Error("MCP stdio 服务响应超时。"));
     }, RPC_TIMEOUT_MS);
 
+    child.stdin.on("error", () => {
+      // Child exit or spawn error listener settles the RPC without crashing the main process on EPIPE.
+    });
     child.on("error", err => finish(new Error(`启动 MCP 服务失败：${err.message}`)));
     child.stderr.on("data", chunk => {
       if (stderrText.length < 2048) stderrText += String(chunk);
@@ -90,10 +105,25 @@ async function runStdioRpc(
     });
 
     for (const req of requests) {
+      if (settled || child.stdin.destroyed || !child.stdin.writable) break;
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...req }) + "\n");
     }
-    child.stdin.end();
   });
+}
+
+async function sendHttpInitialized(url: string, sessionId?: string): Promise<void> {
+  const response = await net.fetch(url, {
+    method: "POST",
+    redirect: "error",
+    credentials: "omit",
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+    signal: AbortSignal.timeout(3_000),
+  }).catch(() => undefined);
+  await response?.body?.cancel().catch(() => undefined);
 }
 
 async function runHttpRpc(
@@ -105,6 +135,8 @@ async function runHttpRpc(
   const id = Math.floor(Math.random() * 100_000) + 10;
   const response = await net.fetch(url, {
     method: "POST",
+    redirect: "error",
+    credentials: "omit",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -114,10 +146,11 @@ async function runHttpRpc(
     signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`MCP HTTP 请求失败 (${response.status})。`);
   }
   const nextSession = response.headers.get("mcp-session-id") ?? sessionId;
-  const bodyText = await response.text();
+  const bodyText = await readBoundedText(response, MAX_HTTP_BYTES);
   return { result: parseJsonRpcResponse(bodyText, id), sessionId: nextSession };
 }
 
@@ -144,15 +177,7 @@ async function probeServer(config: McpServerConfig): Promise<CachedServer> {
         capabilities: {},
         clientInfo: { name: "podpond", version: "1.0" },
       });
-      await net.fetch(config.url!, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(init.sessionId ? { "Mcp-Session-Id": init.sessionId } : {}),
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
-        signal: AbortSignal.timeout(3_000),
-      }).catch(() => undefined);
+      await sendHttpInitialized(config.url!, init.sessionId);
       const listed = await runHttpRpc(config.url!, "tools/list", {}, init.sessionId);
       rawList = (listed.result as { tools?: unknown } | undefined)?.tools;
     }
@@ -168,6 +193,9 @@ async function probeServer(config: McpServerConfig): Promise<CachedServer> {
 }
 
 async function invokeTool(config: McpServerConfig, rawTool: RawMcpTool | undefined, toolName: string, args: Record<string, unknown>): Promise<McpToolResult> {
+  if (!rawTool) {
+    throw new Error("未在已发现的只读 MCP 工具清单中找到该工具。");
+  }
   assertReadOnlyMcpTool(toolName, rawTool);
   const started = Date.now();
   let result: { content?: unknown; isError?: boolean };
@@ -188,6 +216,7 @@ async function invokeTool(config: McpServerConfig, rawTool: RawMcpTool | undefin
       capabilities: {},
       clientInfo: { name: "podpond", version: "1.0" },
     });
+    await sendHttpInitialized(config.url!, init.sessionId);
     const call = await runHttpRpc(config.url!, "tools/call", { name: toolName, arguments: args }, init.sessionId);
     result = (call.result as { content?: unknown; isError?: boolean } | undefined) ?? {};
   }
@@ -204,7 +233,8 @@ export function registerMcpBridge(trusted: (event: IpcMainInvokeEvent) => boolea
   const dir = path.join(app.getPath("userData"), "mcp");
   const file = path.join(dir, "servers.json");
   let cache = new Map<string, CachedServer>();
-  let saveQueue = Promise.resolve();
+  let configQueue = Promise.resolve();
+  let refreshGeneration = 0;
   const listeners = new Set<(tools: McpToolInfo[]) => void>();
 
   function collectConnectedTools(configs?: McpServerConfig[]): McpToolInfo[] {
@@ -249,21 +279,25 @@ export function registerMcpBridge(trusted: (event: IpcMainInvokeEvent) => boolea
     }
   }
 
+  function configTransaction<T>(action: (list: McpServerConfig[]) => Promise<T>): Promise<T> {
+    const task = configQueue.then(async () => action(await loadConfigs()));
+    configQueue = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
   async function saveConfigs(configs: McpServerConfig[]): Promise<void> {
     const next = validateServerList(configs);
-    const task = saveQueue.then(async () => {
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(file, JSON.stringify(next, null, 2), "utf8");
-    });
-    saveQueue = task.catch(() => undefined);
-    await task;
+    await writeJsonAtomic(file, next, { spaces: 2 });
   }
 
   async function refreshAll(configs?: McpServerConfig[]): Promise<McpServerState[]> {
+    const generation = ++refreshGeneration;
     const list = configs ?? (await loadConfigs());
     const entries = await Promise.all(list.map(async cfg => [cfg.id, await probeServer(cfg)] as const));
-    cache = new Map(entries);
-    notifyListeners(list);
+    if (generation === refreshGeneration) {
+      cache = new Map(entries);
+      notifyListeners(list);
+    }
     return entries.map(([, entry]) => entry.state);
   }
 
@@ -272,6 +306,10 @@ export function registerMcpBridge(trusted: (event: IpcMainInvokeEvent) => boolea
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<McpToolResult> {
+    const cleanToolName = toolName.trim();
+    if (!cleanToolName || cleanToolName !== toolName) {
+      throw new Error("MCP 工具名称无效。");
+    }
     const list = await loadConfigs();
     const target = list.find(item => item.id === serverId && item.enabled);
     if (!target) throw new Error("找不到已启用的 MCP 服务器。");
@@ -280,8 +318,15 @@ export function registerMcpBridge(trusted: (event: IpcMainInvokeEvent) => boolea
       cached = await probeServer(target);
       cache.set(target.id, cached);
     }
-    const rawTool = cached.rawTools.find(item => item.name === toolName);
-    return invokeTool(target, rawTool, toolName, args);
+    if (cached.state.status !== "connected") {
+      throw new Error(cached.state.error || "MCP 服务器未连接。");
+    }
+    const rawTool = cached.rawTools.find(item => typeof item.name === "string" && item.name.trim() === cleanToolName);
+    const isDiscoveredReadOnly = cached.state.tools.some(item => item.name === cleanToolName);
+    if (!rawTool || !isDiscoveredReadOnly) {
+      throw new Error("未在已发现的只读 MCP 工具清单中找到该工具。");
+    }
+    return invokeTool(target, rawTool, cleanToolName, args);
   }
 
   function handle(channel: string, handler: (event: IpcMainInvokeEvent, input?: unknown) => Promise<unknown>) {
@@ -299,21 +344,26 @@ export function registerMcpBridge(trusted: (event: IpcMainInvokeEvent) => boolea
 
   handle("save-server", async (_event, input) => {
     const checked = validateServerInput(input);
-    const list = await loadConfigs();
-    const id = checked.id ?? "mcp-" + crypto.randomUUID().slice(0, 8);
-    const updated: McpServerConfig = { ...checked, id };
-    const next = list.some(item => item.id === id)
-      ? list.map(item => (item.id === id ? updated : item))
-      : [...list, updated];
-    await saveConfigs(next);
+    const next = await configTransaction(async list => {
+      const id = checked.id ?? "mcp-" + crypto.randomUUID().slice(0, 8);
+      const updated: McpServerConfig = { ...checked, id };
+      const merged = list.some(item => item.id === id)
+        ? list.map(item => (item.id === id ? updated : item))
+        : [...list, updated];
+      await saveConfigs(merged);
+      return merged;
+    });
     return refreshAll(next);
   });
 
   handle("remove-server", async (_event, input) => {
     if (typeof input !== "string" || !input.trim()) throw new Error("缺少服务器 ID。");
-    const list = await loadConfigs();
-    const next = list.filter(item => item.id !== input.trim());
-    await saveConfigs(next);
+    const targetId = input.trim();
+    const next = await configTransaction(async list => {
+      const filtered = list.filter(item => item.id !== targetId);
+      await saveConfigs(filtered);
+      return filtered;
+    });
     return refreshAll(next);
   });
 

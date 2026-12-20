@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { useConsole } from '../../state/ConsoleContext';
 import type { AgentTeamMember, DiagnosticTask, Thread } from '../../types/domain';
 import type { ToolInventory } from '../../types/tools';
-import { agentDisplayName, assignedWorkerName, displayTimestamp, hideSessionIds, incidentResource, incidentTitle, observationLabels, threadDisplayStatus, threadNeedsAttention, threadStatusPresentation, userFacingText } from '../../types/presentation';
+import { agentDisplayName, assignedWorkerName, displayTimestamp, getThreadStatusPresentation, hideSessionIds, incidentResource, incidentTitle, observationLabels, threadDisplayStatus, threadNeedsAttention, userFacingText } from '../../types/presentation';
 import { WorktreeGraph, type WorktreeGraphNode } from './WorktreeGraph';
 import './worker-tree.css';
 
@@ -55,7 +55,7 @@ function visibleTeamMembers(members: readonly AgentTeamMember[], query: string):
 
 function taskLabel(thread: Thread) {
   if (thread.diagnostic && !thread.routerTurnThreadId) {
-    const observation = `检查${observationLabels[thread.diagnostic.observation]}`;
+    const observation = `检查${observationLabels[thread.diagnostic.observation] ?? '工作负载'}`;
     return /\p{Script=Han}/u.test(thread.diagnostic.objective)
       ? userFacingText(thread.diagnostic.objective, observation)
       : observation;
@@ -72,9 +72,17 @@ function CreateChild({ parent, close, select }: { parent: Thread; close: () => v
     void api.listTools().then(tools => { if (active) setInventory(tools); }).catch(() => undefined);
     return () => { active = false; };
   }, [api, isMock]);
-  const targets = inventory?.targets ??
-    [...new Set(state.snapshot.pods.filter(p => p.namespace === parent.namespace).map(p => p.deployment))];
-  const [target, setTarget] = useState(targets.includes(parent.target) ? parent.target : targets[0] ?? '');
+  const targets = useMemo(
+    () => inventory?.targets ?? [...new Set(state.snapshot.pods.filter(p => p.namespace === parent.namespace).map(p => p.deployment))],
+    [inventory?.targets, state.snapshot.pods, parent.namespace],
+  );
+  const [target, setTarget] = useState(() => (targets.includes(parent.target) ? parent.target : targets[0] ?? ''));
+  useEffect(() => {
+    if (!targets.length) return;
+    setTarget(current => (current && targets.includes(current))
+      ? current
+      : (targets.includes(parent.target) ? parent.target : targets[0]));
+  }, [targets, parent.target]);
   const [observation, setObservation] = useState<DiagnosticTask['observation']>('readiness');
   const [objective, setObjective] = useState('');
   const [busy, setBusy] = useState(false);
@@ -129,6 +137,7 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [formParent, setFormParent] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState('');
   const [focusedId, setFocusedId] = useState('router');
   const [clock, setClock] = useState(Date.now);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -150,12 +159,16 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
       const siblings = children.get(parentId) ?? [];
       siblings.push(thread);
       children.set(parentId, siblings);
+      if (!needle) {
+        visible.add(thread.id);
+        continue;
+      }
       const agentText = (thread.agentTeam ?? []).flatMap(agent =>
-        [agentDisplayName(agent.role), agentStates[agent.status], agent.summary ?? '']);
-      const display = threadStatusPresentation[threadDisplayStatus(thread, availability)];
+        [agentDisplayName(agent.role), agentStates[agent.status] ?? '已记录', agent.summary ?? '']);
+      const display = getThreadStatusPresentation(threadDisplayStatus(thread, availability));
       const text = [taskLabel(thread), incidentResource(thread), thread.objective, assignedWorkerName(thread, workerNames), display.label, ...agentText]
         .join(' ').toLocaleLowerCase();
-      if (!needle || text.includes(needle)) {
+      if (text.includes(needle)) {
         let item: Thread | undefined = thread;
         while (item && !visible.has(item.id)) {
           visible.add(item.id);
@@ -203,7 +216,7 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
         title,
         meta: [incidentResource(thread), assignedWorkerName(thread, workerNames)].filter(Boolean).join(' · '),
         status: display,
-        statusLabel: threadStatusPresentation[display].label,
+        statusLabel: getThreadStatusPresentation(display).label,
         threadId: thread.id,
         selected: selectedId === thread.id && !selectedAgentId,
         hasChildren: team.length > 0 || nestedThreads.some(child => visible.has(child.id)),
@@ -222,7 +235,7 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
           meta: '',
           summary: agent.summary ? agentText(agent.summary, agent) : undefined,
           status: agent.status,
-          statusLabel: agentStates[agent.status],
+          statusLabel: agentStates[agent.status] ?? '已记录',
           threadId: thread.id,
           agentId: agent.id,
           selected: selectedId === thread.id && selectedAgentId === agent.id,
@@ -380,7 +393,7 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
       const title = taskLabel(t);
       const worker = assignedWorkerName(t, workerNames);
       const display = threadDisplayStatus(t, availability);
-      const displayLabel = threadStatusPresentation[display].label;
+      const displayLabel = getThreadStatusPresentation(display).label;
       const metadata = [incidentResource(t), worker, displayLabel,
         display === 'retrying' && t.retryAt ? `计划重试 ${displayTimestamp(t.retryAt)}` : '',
         t.totalTokens ? tokenLabel(t.totalTokens) : '', durationLabel(t.durationMs)].filter(Boolean).join(' · ');
@@ -416,8 +429,16 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
                 <button type="button" tabIndex={-1} className="wt-cancel-queued" disabled={cancellingId === t.id}
                   onClick={event => {
                     event.stopPropagation();
+                    setCancelError('');
                     setCancellingId(t.id);
-                    void api.cancelThread?.(t.id).finally(() => setCancellingId(current => (current === t.id ? null : current)));
+                    void Promise.resolve(api.cancelThread?.(t.id))
+                      .catch(cause => {
+                        const msg = cause instanceof Error
+                          ? userFacingText(cause.message, '取消排队任务失败，任务可能已开始执行。')
+                          : '取消排队任务失败，请稍后重试。';
+                        setCancelError(msg);
+                      })
+                      .finally(() => setCancellingId(current => (current === t.id ? null : current)));
                   }}>
                   {cancellingId === t.id ? '取消中' : '取消'}
                 </button>
@@ -471,6 +492,7 @@ export function ThreadList({ view, onViewChange, threads, selectedId, selectedAg
     </div>
     <label className="search-field"><Search size={13} /><input type="search" aria-label="搜索诊断任务" value={query} placeholder="搜索任务或工作负载" onChange={e => setQuery(e.target.value)} /></label>
     <div className="pane-content wt-content">
+      {cancelError && <div className="action-error" role="alert">{cancelError}</div>}
       {parent && <CreateChild key={parent.id} parent={parent} close={() => setFormParent(null)} select={selectCreated} />}
       <div className="wt-tree" ref={treeRef} role="tree" aria-label="Router 子智能体团队" onKeyDown={handleTreeKeyDown}>
         <ul className="wt-tree-list">

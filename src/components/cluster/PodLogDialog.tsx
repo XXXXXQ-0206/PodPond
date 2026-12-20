@@ -18,7 +18,7 @@ export function PodLogDialog({ pod, onClose }: { pod: PodStatus; onClose: () => 
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
   const [requestId, setRequestId] = useState(0);
   const [read, setRead] = useState<{
-    requestId: number; name: string; previous: boolean; lines?: SpillLogLine[]; unavailable?: string; error?: string;
+    requestId: number; name: string; previous: boolean; lines?: SpillLogLine[]; previousUnavailable?: boolean; error?: string;
   }>();
   const activeRead = read?.name === pod.name && read?.previous === previous ? read : undefined;
   const rawLines = isMock && !previous ? snapshot.podLogs?.[pod.name] : activeRead?.lines;
@@ -43,8 +43,16 @@ export function PodLogDialog({ pod, onClose }: { pod: PodStatus; onClose: () => 
     if (isMock && !previous) return;
     let active = true;
     const targetName = pod.name;
-    void api.getPodLogs(targetName, { previous }).then(({ lines, unavailable }) => {
-      if (active) setRead({ requestId, name: targetName, previous, lines, unavailable });
+    void api.getPodLogs(targetName, { previous }).then(({ lines, previousUnavailable, unavailable }) => {
+      if (active) {
+        setRead({
+          requestId,
+          name: targetName,
+          previous,
+          lines,
+          previousUnavailable: Boolean(previousUnavailable || unavailable === 'previous_not_found'),
+        });
+      }
     }, error => {
       if (active) setRead({
         requestId, name: targetName, previous,
@@ -65,7 +73,7 @@ export function PodLogDialog({ pod, onClose }: { pod: PodStatus; onClose: () => 
     link.href = url;
     link.download = `${pod.name}${previous ? '-previous' : ''}.log`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return <div className="drawer-backdrop centered" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
@@ -97,8 +105,8 @@ export function PodLogDialog({ pod, onClose }: { pod: PodStatus; onClose: () => 
       </div>
       <div ref={viewport} className="pod-log-body" tabIndex={0} aria-label="容器日志内容">
         {!loading && activeRead?.error && <span role="alert" className="action-error">{activeRead.error}</span>}
-        {!loading && activeRead?.unavailable === 'previous_not_found' && <span className="muted">该 Pod 暂无已终止的前一实例容器日志。</span>}
-        {!filteredLines?.length && !activeRead?.error && activeRead?.unavailable !== 'previous_not_found' && (
+        {!loading && activeRead?.previousUnavailable && <span className="muted">该 Pod 暂无已终止的前一实例容器日志。</span>}
+        {!filteredLines?.length && !activeRead?.error && !activeRead?.previousUnavailable && (
           <span className="muted">{isMock && !previous ? '等待该 Pod 的日志…' : loading ? '正在读取日志…' : rawLines?.length ? '没有匹配筛选条件的日志行' : '暂无近期日志'}</span>
         )}
         {filteredLines?.map(line => <div className="pod-log-line" key={line.number}>

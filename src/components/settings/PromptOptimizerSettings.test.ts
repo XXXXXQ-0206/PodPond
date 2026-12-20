@@ -115,3 +115,90 @@ it('edits, validates, adds few-shots, discards, and persists Prompt Optimizer se
     vi.unstubAllGlobals();
   }
 });
+
+it('prevents $&-pattern corruption, caps composed systemPrompt at 48000 chars, and surfaces storage write errors', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.clear();
+
+  // 1. $& / $$ / $' in custom few-shots must remain literal and not duplicate </example>
+  const specialPayload = buildOptimizerRequest('check nginx', {
+    route: null,
+    reasoningEffort: 'off',
+    maxOutputTokens: 2048,
+    timeoutMs: 30_000,
+    optimizerPrompt: '',
+    optimizerFewShot: '',
+    fewShots: [{
+      id: 'shot-dollar',
+      type: 'rewrite',
+      enabled: true,
+      input: 'echo $$ && sed "s/foo/$&/"',
+      output: '保留 $& 与 $$ 与 $\' 原文，不要误替换',
+    }],
+  }, 'deepseek-flash');
+  expect(specialPayload.systemPrompt).toContain('保留 $& 与 $$ 与 $\' 原文');
+  expect(specialPayload.systemPrompt.match(/<\/example>/g)).toHaveLength(1);
+
+  // 2. Composed systemPrompt must be strictly bounded to <= 48000 characters
+  const hugeSettings = {
+    route: null,
+    reasoningEffort: 'off' as const,
+    maxOutputTokens: 2048,
+    timeoutMs: 30_000,
+    optimizerPrompt: 'P'.repeat(24_000),
+    optimizerFewShot: '<example>\n' + 'F'.repeat(23_900) + '\n</example>',
+    fewShots: Array.from({ length: 8 }, (_, idx) => ({
+      id: `huge-${idx}`,
+      type: 'rewrite' as const,
+      enabled: true,
+      input: 'I'.repeat(8000),
+      output: 'O'.repeat(16_000),
+    })),
+  };
+  const hugePayload = buildOptimizerRequest('diagnose', hugeSettings, 'deepseek-flash');
+  expect(hugePayload.systemPrompt.length).toBeLessThanOrEqual(48_000);
+
+  // 3. Storage failure must NOT falsely show "已保存"
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const api = new RestApiClient('/api/v1');
+  const context: ConsoleContextValue = {
+    api,
+    state: createInitialState(initialSnapshot),
+    isMock: false,
+    connection: 'connected',
+    controlPlane: undefined,
+    setControlPlane: vi.fn(),
+    page: 'settings',
+    setPage: vi.fn(),
+    selectThread: vi.fn(),
+    runWatchdogDrill: vi.fn(),
+    approve: vi.fn(),
+    rejectAndReplan: vi.fn(),
+  };
+
+  try {
+    await act(async () => root.render(createElement(ConsoleContext.Provider, { value: context },
+      createElement(PromptOptimizerSettings))));
+
+    const customChoice = host.querySelector<HTMLInputElement>('input[type="radio"][name="dsh-pfm-model-route"]:not(:checked)')!;
+    await act(async () => customChoice.click());
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+
+    const saveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '保存')!;
+    await act(async () => saveBtn.click());
+
+    const statusEl = host.querySelector<HTMLElement>('.dsh-pfm-settings-status')!;
+    expect(statusEl.getAttribute('data-error')).toBe('true');
+    expect(statusEl.textContent).not.toContain('已保存');
+    expect(host.querySelector('.dsh-pfm-settings-pending')).toBeTruthy();
+    setItemSpy.mockRestore();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -4,6 +4,7 @@ import { DEFAULT_MODEL_ID, normalizeOfficialModelId } from './modelPreference';
 
 const OPTIMIZER_SETTINGS_KEY = 'podpond.prompt-optimizer.settings';
 export const MAX_FEW_SHOTS = 16;
+export const MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH = 48_000;
 
 export const OPTIMIZER_TEMPLATE = `<identity>\r
 You are DeepSeek AI, a powerful agentic AI coding assistant specialized in instruction expansion and enhancement.\r
@@ -297,7 +298,7 @@ export function saveOptimizerSettings(next: PromptOptimizerSettings): PromptOpti
     cachedRaw = serialized;
     cachedParsed = normalized;
   } catch {
-    return normalized;
+    throw new Error('无法保存提示词优化设置：浏览器本地存储不可用或空间已满。');
   }
   notify();
   return normalized;
@@ -327,17 +328,37 @@ export function buildOptimizerRequest(
   sessionModel?: string,
 ): PromptOptimizeInput {
   let systemPrompt = composeOptimizerTemplate(settings.optimizerPrompt, settings.optimizerFewShot);
+  if (systemPrompt.length > MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH) {
+    systemPrompt = systemPrompt.slice(0, MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH);
+  }
   const activeShots = settings.fewShots.filter(shot =>
     shot.enabled && (shot.type === 'rewrite' ? Boolean(shot.input?.trim()) : Boolean(shot.hint?.trim())) && Boolean(shot.output.trim()));
   if (activeShots.length > 0) {
-    const customBlocks = activeShots.slice(0, 8).map((shot, idx) => {
+    const hasExampleClose = systemPrompt.includes('</example>');
+    const wrapperOverhead = hasExampleClose ? '\n\n'.length : '\n\n<custom_examples>\n\n</custom_examples>'.length;
+    const customBlocks: string[] = [];
+    let currentLength = systemPrompt.length;
+
+    for (const [idx, shot] of activeShots.slice(0, 8).entries()) {
       const promptInput = shot.type === 'rewrite' ? shot.input!.trim() : shot.hint!.trim();
-      return `# Custom Example ${idx + 1} (${shot.type})\nInput:\n${JSON.stringify({ user_input: promptInput, placeholder_map: {} })}\n\nOutput:\n${shot.output.trim()}`;
-    });
-    const insertion = `\n\n${customBlocks.join('\n\n')}\n</example>`;
-    systemPrompt = systemPrompt.includes('</example>')
-      ? systemPrompt.replace('</example>', insertion)
-      : `${systemPrompt}\n\n<custom_examples>\n${customBlocks.join('\n\n')}\n</custom_examples>`;
+      const block = `# Custom Example ${idx + 1} (${shot.type})\nInput:\n${JSON.stringify({ user_input: promptInput, placeholder_map: {} })}\n\nOutput:\n${shot.output.trim()}`;
+      const addedLength = (customBlocks.length === 0 ? wrapperOverhead : 2) + block.length;
+      if (currentLength + addedLength > MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH) {
+        break;
+      }
+      customBlocks.push(block);
+      currentLength += addedLength;
+    }
+
+    if (customBlocks.length > 0) {
+      const insertion = `\n\n${customBlocks.join('\n\n')}\n</example>`;
+      systemPrompt = hasExampleClose
+        ? systemPrompt.replace('</example>', () => insertion)
+        : `${systemPrompt}\n\n<custom_examples>\n${customBlocks.join('\n\n')}\n</custom_examples>`;
+    }
+  }
+  if (systemPrompt.length > MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH) {
+    systemPrompt = systemPrompt.slice(0, MAX_OPTIMIZER_SYSTEM_PROMPT_LENGTH);
   }
 
   const targetModel = settings.route || (sessionModel?.trim() ? normalizeOfficialModelId(sessionModel) : DEFAULT_MODEL_ID);

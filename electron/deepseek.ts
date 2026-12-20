@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, ipcMain, net, safeStorage, type IpcMainInvokeEvent } from 'electron';
+import { readBoundedJson, readBoundedText, writeJsonAtomic } from './http-utils';
 import type { RelayModelOption } from '../src/types/domain';
 import type {
   AddPoolKeysInput,
@@ -20,6 +21,7 @@ import {
   PoolAttemptError,
   buildCandidateQueue,
   executeWithPoolFailover,
+  isAbortError,
   maskApiKey,
   migratePoolStore,
   parseBalanceResponse,
@@ -32,7 +34,25 @@ import {
 } from './model-pool';
 
 const officialBase = 'https://api.deepseek.com';
+const MAX_STREAM_BUFFER_CHARS = 256 * 1024;
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const MAX_BALANCE_BYTES = 64 * 1024;
+const MAX_COMPLETION_JSON_BYTES = 4 * 1024 * 1024;
+
+async function readBoundedErrorBody(response: Response, secret: string): Promise<string> {
+  const raw = await readBoundedText(response, MAX_ERROR_BODY_BYTES, { fatal: false }).catch(() => '');
+  return raw.slice(0, 512).replaceAll(secret, '••••');
+}
 export const OFFICIAL_DEEPSEEK_MODELS = ['deepseek-flash', 'deepseek-pro'] as const;
+
+export function isOfficialDeepSeekModelName(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase();
+  return normalized === 'deepseek-flash'
+    || normalized === 'deepseek-pro'
+    || normalized === 'deepseek-chat'
+    || normalized === 'deepseek-reasoner'
+    || normalized === 'deepseek-r1';
+}
 
 export function isOfficialDeepSeekBase(baseUrl: string): boolean {
   try {
@@ -163,7 +183,7 @@ async function fetchBalanceForKey(profile: StoredModelProfile, rawKey: string): 
         signal: AbortSignal.timeout(6_000),
         headers: { Accept: 'application/json', Authorization: `Bearer ${rawKey}` },
       });
-      const text = (await response.text().catch(() => '')).replaceAll(rawKey, '••••');
+      const text = (await readBoundedText(response, MAX_BALANCE_BYTES, { fatal: false }).catch(() => '')).replaceAll(rawKey, '••••');
       const info = parseBalanceResponse(response.status, text, checkedAt);
       if (info.supported || info.error || (response.status !== 404 && response.status !== 405)) {
         return info;
@@ -185,14 +205,56 @@ function applyBalanceToKey(keyEntry: StoredPoolKey, info: KeyBalanceInfo) {
   keyEntry.balance = info;
   if (!info.supported) return;
   if (!info.available) {
-    keyEntry.status = 'exhausted';
-    keyEntry.lastError = info.error || '余额不足，已用尽';
+    if (info.error?.includes('(401)')) {
+      keyEntry.status = 'invalid';
+      keyEntry.lastError = info.error;
+    } else {
+      keyEntry.status = 'exhausted';
+      keyEntry.lastError = info.error || '余额不足，已用尽';
+    }
     delete keyEntry.cooldownUntil;
   } else if (keyEntry.status === 'exhausted' || keyEntry.status === 'invalid') {
     keyEntry.status = 'ready';
     delete keyEntry.lastError;
     delete keyEntry.cooldownUntil;
   }
+}
+
+function resolveRequestedModelRouting(
+  store: PoolStore,
+  requestedModel?: string,
+): { runStore: PoolStore; targetProfileId?: string; preserveActiveId: boolean } {
+  if (!requestedModel) {
+    return { runStore: store, preserveActiveId: false };
+  }
+  const activeProfile = store.profiles.find(p => p.id === store.activeId) ?? store.profiles[0];
+  let matchedProfile: StoredModelProfile | undefined;
+
+  if (isOfficialDeepSeekModelName(requestedModel)) {
+    const unified = unifyOfficialDeepSeekModel(requestedModel);
+    if (activeProfile && isOfficialDeepSeekBase(activeProfile.baseUrl)) {
+      matchedProfile = activeProfile;
+    } else {
+      matchedProfile = store.profiles.find(
+        p => isOfficialDeepSeekBase(p.baseUrl) && unifyOfficialDeepSeekModel(p.model) === unified,
+      ) ?? store.profiles.find(p => isOfficialDeepSeekBase(p.baseUrl))
+        ?? store.profiles.find(p => !isOfficialDeepSeekBase(p.baseUrl) && p.model === requestedModel);
+    }
+  } else {
+    matchedProfile = store.profiles.find(p => !isOfficialDeepSeekBase(p.baseUrl) && p.model === requestedModel);
+    if (!matchedProfile && activeProfile && !isOfficialDeepSeekBase(activeProfile.baseUrl)) {
+      matchedProfile = activeProfile;
+    }
+  }
+
+  const runStore: PoolStore = matchedProfile && matchedProfile.id !== store.activeId
+    ? { ...store, activeId: matchedProfile.id }
+    : store;
+  return {
+    runStore,
+    targetProfileId: matchedProfile?.id,
+    preserveActiveId: true,
+  };
 }
 
 export function registerDeepSeek(
@@ -216,14 +278,7 @@ export function registerDeepSeek(
   }
 
   async function persist(store: PoolStore) {
-    await mkdir(directory, { recursive: true });
-    const temp = file + '.' + randomUUID() + '.tmp';
-    try {
-      await writeFile(temp, JSON.stringify(store), { mode: 0o600, flag: 'wx' });
-      await rename(temp, file);
-    } finally {
-      await rm(temp, { force: true });
-    }
+    await writeJsonAtomic(file, store);
   }
 
   async function probeModelsForProfile(profile: StoredModelProfile): Promise<string[]> {
@@ -250,8 +305,11 @@ export function registerDeepSeek(
           signal: AbortSignal.timeout(4_500),
           headers: { Accept: 'application/json', Authorization: `Bearer ${plain}` },
         });
-        if (!res.ok) continue;
-        const json = await res.json() as { data?: Array<{ id?: unknown }> };
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          continue;
+        }
+        const json = await readBoundedJson(res, 1024 * 1024, { fatal: false }) as { data?: Array<{ id?: unknown }> };
         const items = Array.isArray(json?.data)
           ? json.data
             .map(entry => (typeof entry?.id === 'string' ? entry.id.trim() : ''))
@@ -662,13 +720,7 @@ export function registerDeepSeek(
     const requestedModel = typeof input.model === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(input.model.trim())
       ? input.model.trim()
       : undefined;
-    const matchedProfile = requestedModel
-      ? storeSnapshot.profiles.find(p => !isOfficialDeepSeekBase(p.baseUrl) && p.model === requestedModel)
-      : undefined;
-    const runStore: PoolStore = matchedProfile && matchedProfile.id !== storeSnapshot.activeId
-      ? { ...storeSnapshot, activeId: matchedProfile.id }
-      : storeSnapshot;
-    const activeIdForRun = runStore.activeId;
+    const routing = resolveRequestedModelRouting(storeSnapshot, requestedModel);
     const maxOutputTokens = typeof input.maxOutputTokens === 'number' && Number.isFinite(input.maxOutputTokens)
       ? Math.min(8192, Math.max(64, Math.trunc(input.maxOutputTokens)))
       : 2048;
@@ -679,7 +731,7 @@ export function registerDeepSeek(
     const wantStream = Boolean(onDelta);
 
     const failoverResult = await executeWithPoolFailover(
-      runStore,
+      routing.runStore,
       async ({ profile, keyEntry }) => {
         externalSignal?.throwIfAborted();
         const key = tryDecryptSecret(keyEntry.encryptedKey);
@@ -691,7 +743,7 @@ export function registerDeepSeek(
           ? (officialHost ? unifyOfficialDeepSeekModel(requestedModel) : requestedModel)
           : undefined;
         const profileDisplay = officialHost ? unifyOfficialDeepSeekModel(profile.model) : profile.model;
-        const displayModel = requestedUnified && (!matchedProfile || profile.id === activeIdForRun)
+        const displayModel = requestedUnified && routing.targetProfileId === profile.id
           ? requestedUnified
           : profileDisplay;
         const wireModel = officialHost ? wireModelForOfficialDeepSeek(displayModel) : displayModel;
@@ -726,6 +778,7 @@ export function registerDeepSeek(
               payload,
               signal,
               onDelta,
+              externalSignal,
             );
             const text = streamed.text.trim();
             if (!text) throw new ModelError('模型返回了空的优化结果。');
@@ -736,7 +789,7 @@ export function registerDeepSeek(
               latencyMs: Date.now() - started,
             };
           }
-          const data = await requestChatCompletion({ ...profile, baseUrl: base }, key, payload, signal);
+          const data = await requestChatCompletion({ ...profile, baseUrl: base }, key, payload, signal, externalSignal);
           const content = data.choices?.[0]?.message?.content;
           const text = typeof content === 'string' ? content.trim().replaceAll(key, '••••') : '';
           if (!text) throw new ModelError('模型返回了空的优化结果。');
@@ -747,7 +800,7 @@ export function registerDeepSeek(
             latencyMs: Date.now() - started,
           };
         } catch (err) {
-          if (externalSignal?.aborted) throw err;
+          if (externalSignal?.aborted || isAbortError(err)) throw err;
           if (err instanceof ModelError || err instanceof PoolAttemptError) throw err;
           throw new PoolAttemptError(
             controller.signal.aborted ? '提示词优化请求超时。' : '无法连接模型服务，请检查网络及配置。',
@@ -758,9 +811,11 @@ export function registerDeepSeek(
         }
       },
       {
+        signal: externalSignal,
+        preserveActiveId: routing.preserveActiveId,
         persistStore: async updated => {
           await transaction(async latest => {
-            mergePoolRuntimeChanges(latest, updated);
+            mergePoolRuntimeChanges(latest, updated, { preserveActiveId: routing.preserveActiveId });
             await persist(latest);
           });
         },
@@ -775,15 +830,23 @@ export function registerDeepSeek(
   ipcMain.handle('model:optimize-prompt-stream', async (event, input: PromptOptimizeInput & { requestId?: string }) => {
     if (!isTrusted(event)) throw new Error('此页面无法访问模型配置。');
     const requestId = typeof input?.requestId === 'string' && input.requestId ? input.requestId : randomUUID();
+    const sender = event.sender;
     const controller = new AbortController();
+    const onDestroyed = () => controller.abort();
     optimizeStreams.set(requestId, controller);
+    if (sender.isDestroyed()) {
+      controller.abort();
+    } else {
+      sender.once('destroyed', onDestroyed);
+    }
     try {
       return await optimizePromptWithPool(input, controller.signal, (delta, accumulated) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send('model:optimize-prompt-delta', { requestId, delta, accumulated });
+        if (!sender.isDestroyed() && !controller.signal.aborted) {
+          sender.send('model:optimize-prompt-delta', { requestId, delta, accumulated });
         }
       });
     } finally {
+      sender.removeListener('destroyed', onDestroyed);
       optimizeStreams.delete(requestId);
     }
   });
@@ -811,19 +874,34 @@ export function registerDeepSeek(
       const clean = requiredText(modelName, 128, '模型名称');
       if (!/^[A-Za-z0-9._:/-]{1,128}$/.test(clean)) throw new Error('模型名称无效。');
       await transaction(async store => {
-        const matched = store.profiles.find(p =>
-          isOfficialDeepSeekBase(p.baseUrl)
-            ? unifyOfficialDeepSeekModel(p.model) === unifyOfficialDeepSeekModel(clean) && (clean === 'deepseek-flash' || clean === 'deepseek-pro' || clean === 'deepseek-chat' || clean === 'deepseek-reasoner')
-            : p.model === clean);
-        if (matched) {
-          store.activeId = matched.id;
-          if (isOfficialDeepSeekBase(matched.baseUrl)) {
-            matched.model = unifyOfficialDeepSeekModel(clean);
+        const activeProf = store.profiles.find(p => p.id === store.activeId) ?? store.profiles[0];
+        if (isOfficialDeepSeekModelName(clean)) {
+          const unified = unifyOfficialDeepSeekModel(clean);
+          const matchedOfficial =
+            store.profiles.find(p => isOfficialDeepSeekBase(p.baseUrl) && unifyOfficialDeepSeekModel(p.model) === unified)
+            ?? (activeProf && isOfficialDeepSeekBase(activeProf.baseUrl) ? activeProf : undefined)
+            ?? store.profiles.find(p => isOfficialDeepSeekBase(p.baseUrl));
+          if (matchedOfficial) {
+            store.activeId = matchedOfficial.id;
+            matchedOfficial.model = unified;
+          } else {
+            const matchedCustom = store.profiles.find(p => !isOfficialDeepSeekBase(p.baseUrl) && p.model === clean);
+            if (matchedCustom) {
+              store.activeId = matchedCustom.id;
+            } else if (activeProf && !isOfficialDeepSeekBase(activeProf.baseUrl)) {
+              activeProf.model = clean;
+            } else {
+              throw new Error('未找到支持该模型的配置。');
+            }
           }
         } else {
-          const activeProf = store.profiles.find(p => p.id === store.activeId) ?? store.profiles[0];
-          if (activeProf) {
-            activeProf.model = isOfficialDeepSeekBase(activeProf.baseUrl) ? unifyOfficialDeepSeekModel(clean) : clean;
+          const matchedCustom = store.profiles.find(p => !isOfficialDeepSeekBase(p.baseUrl) && p.model === clean);
+          if (matchedCustom) {
+            store.activeId = matchedCustom.id;
+          } else if (activeProf && !isOfficialDeepSeekBase(activeProf.baseUrl)) {
+            activeProf.model = clean;
+          } else {
+            throw new Error('未找到支持该模型的配置。');
           }
         }
         await persist(store);
@@ -835,17 +913,10 @@ export function registerDeepSeek(
       const storeSnapshot = await transaction(store => store);
       if (storeSnapshot.profiles.length === 0) throw new Error('请在设置中选择模型配置。');
       const requestedModel = request.requested_model?.trim();
-      const matchedForRun = requestedModel
-        ? storeSnapshot.profiles.find(p =>
-            !isOfficialDeepSeekBase(p.baseUrl) && p.model === requestedModel)
-        : undefined;
-      const runStore: PoolStore = matchedForRun && matchedForRun.id !== storeSnapshot.activeId
-        ? { ...storeSnapshot, activeId: matchedForRun.id }
-        : storeSnapshot;
-      const activeIdForRun = runStore.activeId;
+      const routing = resolveRequestedModelRouting(storeSnapshot, requestedModel);
 
       const failoverResult = await executeWithPoolFailover(
-        runStore,
+        routing.runStore,
         async ({ profile, keyEntry }) => {
           signal.throwIfAborted();
           const key = tryDecryptSecret(keyEntry.encryptedKey);
@@ -856,7 +927,7 @@ export function registerDeepSeek(
             ? (officialHost ? unifyOfficialDeepSeekModel(requestedModel) : requestedModel)
             : undefined;
           const profileDisplayModel = officialHost ? unifyOfficialDeepSeekModel(profile.model) : profile.model;
-          const effectiveModel = requestedUnified && (!matchedForRun || profile.id === activeIdForRun)
+          const effectiveModel = requestedUnified && routing.targetProfileId === profile.id
             ? requestedUnified
             : profileDisplayModel;
           const wireModel = officialHost ? wireModelForOfficialDeepSeek(effectiveModel) : effectiveModel;
@@ -879,14 +950,14 @@ export function registerDeepSeek(
               body: JSON.stringify(providerPayload),
             });
           } catch (err) {
-            if (signal.aborted) throw err;
+            if (signal.aborted || isAbortError(err)) throw err;
             throw new PoolAttemptError(
               `Network failure calling ${profile.name}: ${err instanceof Error ? err.message : 'fetch failed'}`.replaceAll(key, '••••'),
               { isNetworkError: true },
             );
           }
           if (!response.ok) {
-            const errBody = (await response.text().catch(() => '')).slice(0, 512).replaceAll(key, '••••');
+            const errBody = await readBoundedErrorBody(response, key);
             throw new PoolAttemptError(
               `Model provider ${profile.name} (${keyEntry.label}) rejected the relay request (${response.status})`,
               { statusCode: response.status, responseBody: errBody },
@@ -895,9 +966,11 @@ export function registerDeepSeek(
           return relayCompletion(await readRelayJson(response), effectiveModel, key, request);
         },
         {
+          signal,
+          preserveActiveId: routing.preserveActiveId,
           persistStore: async updated => {
             await transaction(async latest => {
-              mergePoolRuntimeChanges(latest, updated);
+              mergePoolRuntimeChanges(latest, updated, { preserveActiveId: routing.preserveActiveId });
               await persist(latest);
             });
           },
@@ -909,8 +982,8 @@ export function registerDeepSeek(
   };
 }
 
-function mergePoolRuntimeChanges(target: PoolStore, updated: PoolStore) {
-  if (updated.activeId && target.profiles.some(p => p.id === updated.activeId)) {
+function mergePoolRuntimeChanges(target: PoolStore, updated: PoolStore, opts?: { preserveActiveId?: boolean }) {
+  if (!opts?.preserveActiveId && updated.activeId && target.profiles.some(p => p.id === updated.activeId)) {
     target.activeId = updated.activeId;
   }
   for (const updatedProf of updated.profiles) {
@@ -937,6 +1010,7 @@ async function fetchChatCompletionResponse(
   key: string,
   payload: Record<string, unknown>,
   signal: AbortSignal,
+  externalSignal?: AbortSignal,
 ): Promise<Response> {
   let response: Response;
   try {
@@ -949,6 +1023,9 @@ async function fetchChatCompletionResponse(
       body: JSON.stringify(payload),
     });
   } catch (err) {
+    if (externalSignal?.aborted) {
+      throw isAbortError(err) ? err : Object.assign(new Error('请求已取消。'), { name: 'AbortError' });
+    }
     if (signal.aborted) {
       throw new PoolAttemptError('模型请求超时。', { statusCode: 504, isNetworkError: true });
     }
@@ -958,7 +1035,7 @@ async function fetchChatCompletionResponse(
     );
   }
   if (!response.ok) {
-    const body = (await response.text().catch(() => '')).slice(0, 512).replaceAll(key, '••••');
+    const body = await readBoundedErrorBody(response, key);
     const hint: Record<number, string> = {
       400: '参数或模型能力不匹配',
       401: '密钥无效',
@@ -980,9 +1057,13 @@ async function requestChatCompletion(
   key: string,
   payload: Record<string, unknown>,
   signal: AbortSignal,
+  externalSignal?: AbortSignal,
 ) {
-  const response = await fetchChatCompletionResponse(profile, key, payload, signal);
-  return await response.json() as {
+  const response = await fetchChatCompletionResponse(profile, key, payload, signal, externalSignal);
+  return await readBoundedJson(response, MAX_COMPLETION_JSON_BYTES, {
+    fatal: false,
+    sizeError: '模型返回内容超出大小限制。',
+  }) as {
     model?: string;
     choices?: {
       finish_reason?: string;
@@ -1001,11 +1082,15 @@ async function requestChatCompletionStream(
   payload: Record<string, unknown>,
   signal: AbortSignal,
   onDelta: (delta: string, accumulated: string) => void,
+  externalSignal?: AbortSignal,
 ): Promise<{ model?: string; text: string }> {
-  const response = await fetchChatCompletionResponse(profile, key, payload, signal);
+  const response = await fetchChatCompletionResponse(profile, key, payload, signal, externalSignal);
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('text/event-stream') || !response.body) {
-    const json = await response.json() as {
+    const json = await readBoundedJson(response, MAX_COMPLETION_JSON_BYTES, {
+      fatal: false,
+      sizeError: '模型返回内容超出大小限制。',
+    }) as {
       model?: string;
       choices?: { message?: { content?: string | null } }[];
     };
@@ -1044,21 +1129,34 @@ async function requestChatCompletionStream(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 1);
-      processLine(line);
+  try {
+    while (true) {
+      if (externalSignal?.aborted) {
+        throw Object.assign(new Error('请求已取消。'), { name: 'AbortError' });
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        processLine(line);
+      }
+      if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+        throw new PoolAttemptError('模型流式响应单行超出大小限制。', { isNetworkError: true });
+      }
     }
+    buffer += decoder.decode();
+    if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+      throw new PoolAttemptError('模型流式响应单行超出大小限制。', { isNetworkError: true });
+    }
+    if (buffer) processLine(buffer);
+    return { model: resolvedModel, text: accumulated };
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
-  buffer += decoder.decode();
-  if (buffer) processLine(buffer);
-
-  return { model: resolvedModel, text: accumulated };
 }
 
 async function completion(

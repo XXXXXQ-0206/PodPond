@@ -22,6 +22,7 @@ from kubernetes.utils.quantity import parse_quantity
 
 from app.config import Settings
 from app.observations import OBSERVATION_TOOLS, ObservationKind
+from app.relay import clean_text
 
 NAMESPACE = "demo-app"
 REQUEST_TIMEOUT = (3, 8)
@@ -41,6 +42,8 @@ METRIC_RESPONSE_BYTES = 128 * 1024
 RESOURCE_NAME = re.compile(
     r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*"
 )
+_LOG_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T")
+_LOG_LEVEL_RE = re.compile(r"\b(FATAL|ERROR|WARN(?:ING)?)\b", flags=re.I)
 
 
 class ResourceNotFound(ValueError):
@@ -256,15 +259,19 @@ def _log_lines(raw: bytes) -> list[dict]:
         raw.decode("utf-8", errors="replace").splitlines()[-MAX_LOG_LINES:], start=1,
     ):
         timestamp, separator, message = line.partition(" ")
-        if not separator or not re.match(r"^\d{4}-\d{2}-\d{2}T", timestamp):
+        if not separator or not _LOG_TS_RE.match(timestamp):
             timestamp, message = "", line
-        severity = re.search(r"\b(FATAL|ERROR|WARN(?:ING)?)\b", message, flags=re.I)
-        level = severity.group(0).upper().replace("WARNING", "WARN") if severity else "INFO"
+        severity = _LOG_LEVEL_RE.search(message)
+        if severity:
+            matched = severity.group(0).upper()
+            level = "WARN" if matched == "WARNING" else matched
+        else:
+            level = "INFO"
         lines.append({
             "number": number,
             "timestamp": timestamp[:40],
             "level": level,
-            "text": message[:MAX_LINE_CHARS],
+            "text": clean_text(message, MAX_LINE_CHARS),
             "highlight": level in {"ERROR", "FATAL"},
         })
     return lines

@@ -1,12 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { app, ipcMain, net, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import type { ControlPlaneConfig, ControlPlaneSession, ControlPlaneStatus, ControlPlaneStreamMessage, ModelRelayState, ModelRelayStatus } from '../src/types/controlPlane';
 import type { ConsoleStreamEvent } from '../src/types/stream';
 import { routerMessageError } from '../src/types/routerMessage';
 import { identifier, isLoopback, parseConfig, readEvent, record, requestSpec, streamOptions, text } from './control-plane-protocol';
-import { authorize, discover, exchangeTokens, token, type Tokens } from './oidc';
+import { readBoundedJson, writeJsonAtomic } from './http-utils';
+import { authorize, discover, exchangeTokens, OidcAuthError, token, type Tokens } from './oidc';
 import type { McpRuntimeBridge } from './mcp-protocol';
 import { relaySocket, runRelayLoop, type RelayMcpAdapter, type RelayModel } from './model-relay';
 import { relayScope } from './model-relay-protocol';
@@ -21,29 +21,11 @@ type Stored = {
 const maxPayloadBytes = 16 * 1024 * 1024;
 const responseTimeout = 15_000;
 
-async function readJson(response: Response): Promise<unknown> {
-  if (!response.body || !response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('控制面回应格式无效。');
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let size = 0;
-  const chunks: string[] = [];
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > maxPayloadBytes) throw new Error('控制面回应超出大小限制。');
-      chunks.push(decoder.decode(chunk.value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return JSON.parse(chunks.join(''));
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
+const readJson = (response: Response) => readBoundedJson(response, maxPayloadBytes, {
+  requireJsonContentType: true,
+  contentTypeError: '控制面回应格式无效。',
+  sizeError: '控制面回应超出大小限制。',
+});
 
 class HttpFailure extends Error {
   constructor(readonly status: number) {
@@ -159,31 +141,19 @@ export function registerControlPlane(
         devRelayPromise = Promise.resolve(next);
         if (devRelayFile) {
           if (next.relayDevice) {
-            const temporary = devRelayFile + '.' + randomUUID() + '.tmp';
-            try {
-              await writeFile(temporary, JSON.stringify({ relayDevice: next.relayDevice }), { mode: 0o600, flag: 'wx' });
-              await rename(temporary, devRelayFile);
-            } catch {
-              // ignore non-critical dev relay cache errors
-            } finally {
-              await rm(temporary, { force: true }).catch(() => undefined);
-            }
+            await writeJsonAtomic(devRelayFile, { relayDevice: next.relayDevice }).catch(() => undefined);
           } else {
             await rm(devRelayFile, { force: true }).catch(() => undefined);
           }
         }
         return;
       }
-      await mkdir(directory, { recursive: true });
-      const temporary = file + '.' + randomUUID() + '.tmp';
-      try {
-        await writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: 'wx' });
-        if (expectedRevision !== revision) throw new Error('控制面配置已更改。');
-        await rename(temporary, file);
-        storedPromise = Promise.resolve(next);
-      } finally {
-        await rm(temporary, { force: true });
-      }
+      await writeJsonAtomic(file, next, {
+        beforeRename: () => {
+          if (expectedRevision !== revision) throw new Error('控制面配置已更改。');
+        },
+      });
+      storedPromise = Promise.resolve(next);
     });
     saveQueue = write.catch(() => undefined);
     return write;
@@ -268,11 +238,46 @@ export function registerControlPlane(
     await response.body?.cancel().catch(() => undefined);
   }
 
-  async function revokeRelay(state: Stored, epoch: number) {
-    if (!state.config || !state.relayDevice) return;
+  type RevocationSnapshot = {
+    config: ControlPlaneConfig;
+    deviceId: string;
+    bearer?: string;
+    refreshToken?: string;
+  };
+
+  function captureRevocation(state: Stored): RevocationSnapshot | null {
+    if (!state.config || !state.relayDevice) return null;
     try {
-      const bearer = await acquireToken(state, epoch);
-      if (bearer) await removeRemoteDevice(state.config, bearer, state.relayDevice.id);
+      if (access && access.expiresAt > Date.now() + 10_000) {
+        return { config: state.config, deviceId: state.relayDevice.id, bearer: access.access };
+      }
+      if (state.credential?.kind === 'local') {
+        return { config: state.config, deviceId: state.relayDevice.id, bearer: storedToken(state.credential) };
+      }
+      if (state.credential?.kind === 'refresh') {
+        return { config: state.config, deviceId: state.relayDevice.id, refreshToken: storedToken(state.credential) };
+      }
+    } catch {
+      // Ignore credential decryption failures during opt-out/logout cleanup.
+    }
+    return null;
+  }
+
+  async function revokeCaptured(snapshot: RevocationSnapshot | null) {
+    if (!snapshot) return;
+    try {
+      let bearer = snapshot.bearer;
+      if (!bearer && snapshot.refreshToken && snapshot.config.issuer) {
+        const cleanupSignal = AbortSignal.timeout(4000);
+        const discovery = await discover(snapshot.config, net.fetch, cleanupSignal);
+        const updated = await exchangeTokens(discovery.token, new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: snapshot.config.clientId,
+          refresh_token: snapshot.refreshToken,
+        }), net.fetch, cleanupSignal);
+        bearer = updated.access;
+      }
+      if (bearer) await removeRemoteDevice(snapshot.config, bearer, snapshot.deviceId);
     } catch {
       // The local opt-out also applies during a network outage.
     }
@@ -315,7 +320,14 @@ export function registerControlPlane(
       const config = state.config;
       if (!bearer || epoch !== revision || controller.signal.aborted) return;
       if (!await relayModel.available()) throw new Error('No active relay model profile');
-      const device = state.relayDevice ?? await enrollRelay(config, bearer, epoch, controller.signal);
+      const device = state.relayDevice ?? await (async () => {
+        try {
+          return await enrollRelay(config, bearer, epoch, controller.signal);
+        } catch (error) {
+          if (error instanceof HttpFailure && error.status === 401) access = undefined;
+          throw error;
+        }
+      })();
       if (epoch !== revision || controller.signal.aborted) return;
       const ticketReply = await send(config, bearer, { path: '/relay/session-ticket', body: {} },
         AbortSignal.any([controller.signal, AbortSignal.timeout(responseTimeout)]), device);
@@ -325,6 +337,13 @@ export function registerControlPlane(
       }
       if (!ticketReply.ok) {
         await ticketReply.body?.cancel().catch(() => undefined);
+        if (ticketReply.status === 401) {
+          access = undefined;
+        } else if (ticketReply.status === 403 && state.relayDevice && epoch === revision) {
+          await persist(previous => (
+            previous.relayDevice?.id === device.id ? { ...previous, relayDevice: undefined } : previous
+          ), epoch).catch(() => undefined);
+        }
         throw new HttpFailure(ticketReply.status);
       }
       const ticket = text(record(await readJson(ticketReply)).ticket, 76);
@@ -394,10 +413,11 @@ export function registerControlPlane(
       throw new Error('请先登录控制面。');
     }
     if (epoch !== revision) throw new Error('控制面配置已更改。');
+    const revocation = !enabled ? captureRevocation(state) : null;
     if (!enabled) stopRelay();
     await persist(previous => ({ ...previous, relayEnabled: enabled ? true : undefined,
       relayDevice: enabled ? previous.relayDevice : undefined }), epoch);
-    if (!enabled) void revokeRelay(state, epoch);
+    if (!enabled) void revokeCaptured(revocation);
     const next = await currentState();
     if (next.epoch === epoch && next.state.relayEnabled) startRelay(epoch);
     return readRelayStatus(next.state);
@@ -407,10 +427,11 @@ export function registerControlPlane(
     const { state, epoch } = await currentState();
     if (epoch !== revision) throw new Error('控制面配置已更改。');
     if (JSON.stringify(state.config) === JSON.stringify(config)) return statusFromStore();
-    void revokeRelay(state, epoch);
+    const revocation = captureRevocation(state);
     devOverride = null;
     storedPromise = undefined;
     const selectedRevision = invalidate();
+    void revokeCaptured(revocation);
     const next = { config };
     await persist(next, selectedRevision);
     return status(next, null);
@@ -420,8 +441,9 @@ export function registerControlPlane(
     const { config } = state;
     if (epoch !== revision) throw new Error('控制面配置已更改。');
     if (!config?.issuer) throw new Error('请先保存 OIDC 配置。');
-    void revokeRelay(state, epoch);
+    const revocation = captureRevocation(state);
     const ownRevision = invalidate();
+    void revokeCaptured(revocation);
     const attempt = new AbortController();
     login = attempt;
     try {
@@ -443,8 +465,9 @@ export function registerControlPlane(
     if (epoch !== revision) throw new Error('控制面配置已更改。');
     if (!config || !isLoopback(config.apiUrl) || config.issuer) throw new Error('本机开发凭证仅可用于回环控制面。');
     const bearer = token(input);
-    void revokeRelay(state, epoch);
+    const revocation = captureRevocation(state);
     const ownRevision = invalidate();
+    void revokeCaptured(revocation);
     const session = await verify(config, bearer);
     const next: Stored = { config, credential: { kind: 'local', encrypted: encrypt(bearer) } };
     await persist(next, ownRevision);
@@ -453,9 +476,10 @@ export function registerControlPlane(
   handle('logout', async () => {
     const { state, epoch } = await currentState();
     if (epoch !== revision) throw new Error('控制面配置已更改。');
-    void revokeRelay(state, epoch);
+    const revocation = captureRevocation(state);
     const next = { config: state.config };
     await persist(next, invalidate());
+    void revokeCaptured(revocation);
     return status(next, null);
   });
   handle('request', async (_, input) => {
@@ -464,7 +488,11 @@ export function registerControlPlane(
     const { state, epoch } = await currentState();
     const bearer = await acquireToken(state, epoch);
     if (!state.config || !bearer || epoch !== revision) throw new Error('请在设置中登录控制面。');
-    const response = await send(state.config, bearer, spec);
+    const requestTimeout = request.operation === 'optimizePrompt' && spec.body && 'timeoutMs' in spec.body &&
+      typeof (spec.body as { timeoutMs?: unknown }).timeoutMs === 'number'
+      ? Math.min(185_000, Math.max(responseTimeout, (spec.body as { timeoutMs: number }).timeoutMs + 5_000))
+      : undefined;
+    const response = await send(state.config, bearer, spec, requestTimeout ? AbortSignal.timeout(requestTimeout) : undefined);
     if (!response.ok) {
       if (response.status === 401) access = undefined;
       if (request.operation === 'submitRouterTasks' && [409, 422, 503].includes(response.status)) {
@@ -541,6 +569,12 @@ export function registerControlPlane(
         } catch (error) {
           if (error instanceof HttpFailure && (error.status === 409 || error.status === 410)) {
             emit({ type: 'resync' });
+            emit({ type: 'status', status: 'disconnected' });
+            return;
+          }
+          if (error instanceof OidcAuthError) {
+            access = undefined;
+            emit({ type: 'auth_expired' });
             emit({ type: 'status', status: 'disconnected' });
             return;
           }

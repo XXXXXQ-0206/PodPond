@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const AllowedNamespace = "demo-app"
@@ -14,6 +15,40 @@ var resourceName = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z
 var namespaceName = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
 var taskIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
+var mcpServerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,64}$`)
+var mcpToolNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_.:/-]{1,128}$`)
+var mcpSplitPattern = regexp.MustCompile(`[_.:/-]+`)
+var camelBoundary1 = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+var camelBoundary2 = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
+
+var mcpMutationWords = map[string]struct{}{
+	"delete": {}, "remove": {}, "drop": {}, "destroy": {},
+	"exec": {}, "execute": {}, "shell": {}, "apply": {},
+	"patch": {}, "scale": {}, "restart": {}, "kill": {},
+	"terminate": {}, "write": {}, "create": {}, "update": {},
+	"set": {}, "put": {}, "post": {}, "modify": {},
+	"mutate": {}, "rollback": {},
+}
+
+func isMCPMutationTool(name string) bool {
+	splitCamel := camelBoundary2.ReplaceAllString(camelBoundary1.ReplaceAllString(name, "${1}_${2}"), "${1}_${2}")
+	parts := mcpSplitPattern.Split(splitCamel, -1)
+	tokens := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part != "" {
+			tokens = append(tokens, strings.ToLower(part))
+		}
+	}
+	for i, token := range tokens {
+		if _, blocked := mcpMutationWords[token]; blocked {
+			return true
+		}
+		if token == "run" && i+1 < len(tokens) && (tokens[i+1] == "command" || tokens[i+1] == "cmd") {
+			return true
+		}
+	}
+	return false
+}
 
 // EffectiveAllowedNamespace returns the configured worker namespace allowlist, defaulting to demo-app.
 func EffectiveAllowedNamespace() string {
@@ -86,6 +121,66 @@ func (task Task) isAllowed(kind ObservationKind) bool {
 		}
 	}
 	return false
+}
+
+func (task Task) effectiveMaxObservations() int {
+	allowed := task.effectiveAllowed()
+	maxObs := 1
+	if len(allowed) > 1 {
+		maxObs = min(3, len(allowed))
+	}
+	switch task.ThinkingLevel {
+	case "none":
+		return 1
+	case "low":
+		return min(2, len(allowed))
+	default:
+		return maxObs
+	}
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	count := 0
+	for idx := range s {
+		if count == maxRunes {
+			return s[:idx]
+		}
+		count++
+	}
+	return s
+}
+
+func truncateRunesWithEllipsis(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return truncateRunes(s, maxRunes)
+	}
+	return truncateRunes(s, maxRunes-3) + "..."
 }
 
 type Observation struct {
@@ -178,7 +273,7 @@ func (task Task) Validate() error {
 	if len(task.LeaseToken) < 32 || len(task.LeaseToken) > 128 || !resourceName.MatchString(task.LeaseToken) {
 		return errors.New("invalid task lease")
 	}
-	if len(task.Objective) == 0 || len(task.Objective) > 8000 {
+	if len(strings.TrimSpace(task.Objective)) == 0 || utf8.RuneCountInString(task.Objective) > 8000 {
 		return errors.New("invalid task objective")
 	}
 	switch task.Observation {
@@ -222,9 +317,29 @@ func (task Task) Validate() error {
 		return errors.New("too many attachments")
 	}
 	for _, item := range task.Attachments {
-		if len(strings.TrimSpace(item.Name)) == 0 || len(item.Name) > 120 || len(item.Content) > 8000 {
+		if len(strings.TrimSpace(item.Name)) == 0 ||
+			utf8.RuneCountInString(item.Name) > 120 ||
+			utf8.RuneCountInString(item.Content) > 8000 {
 			return errors.New("invalid task attachment")
 		}
+	}
+	if len(task.MCPTools) > 8 {
+		return errors.New("too many MCP tools")
+	}
+	seenMCP := make(map[string]bool, len(task.MCPTools))
+	for _, entry := range task.MCPTools {
+		if !mcpServerIDPattern.MatchString(entry.ServerID) ||
+			!mcpToolNamePattern.MatchString(entry.Name) ||
+			isMCPMutationTool(entry.Name) ||
+			utf8.RuneCountInString(entry.ServerName) > 64 ||
+			utf8.RuneCountInString(entry.Description) > 600 {
+			return errors.New("invalid task MCP tool")
+		}
+		key := entry.ServerID + ":" + entry.Name
+		if seenMCP[key] {
+			return errors.New("duplicate task MCP tool")
+		}
+		seenMCP[key] = true
 	}
 	return nil
 }

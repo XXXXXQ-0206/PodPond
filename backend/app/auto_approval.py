@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -150,6 +150,7 @@ def _mark_fallback(
     thread_id = record["threadId"]
     record["autoReviewStatus"] = "fallback_manual"
     record["autoReviewAt"] = None
+    record.pop("autoReviewLeaseUntil", None)
     record["autoReviewReason"] = reason
     updated_approval = {
         **(thread.get("pendingApproval") or {}),
@@ -228,8 +229,26 @@ class AutoApprovalCoordinator:
         now = datetime.now(UTC)
         threads_by_id = {row["id"]: row for row in snapshot.get("threads", [])}
         due_ids: list[str] = []
+        orphaned_ids: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
         for proposal_id, record in (state.get("proposals") or {}).items():
-            if record.get("status") != "pending" or record.get("autoReviewStatus") != "scheduled":
+            if record.get("status") != "pending":
+                continue
+            auto_status = record.get("autoReviewStatus")
+            thread = threads_by_id.get(record.get("threadId"))
+            if not thread or (thread.get("pendingApproval") or {}).get("id") != proposal_id:
+                continue
+            if auto_status == "reviewing":
+                lease_until = record.get("autoReviewLeaseUntil")
+                orphaned = not lease_until
+                if lease_until:
+                    try:
+                        orphaned = now >= datetime.fromisoformat(lease_until)
+                    except ValueError:
+                        orphaned = True
+                if orphaned:
+                    orphaned_ids.append((proposal_id, record, thread))
+                continue
+            if auto_status != "scheduled":
                 continue
             auto_at = record.get("autoReviewAt")
             expires_at = record.get("expiresAt")
@@ -240,12 +259,34 @@ class AutoApprovalCoordinator:
                     continue
             except ValueError:
                 continue
-            thread = threads_by_id.get(record.get("threadId"))
-            if not thread or (thread.get("pendingApproval") or {}).get("id") != proposal_id:
-                continue
             due_ids.append(proposal_id)
 
         processed = 0
+        for proposal_id, record, thread in orphaned_ids:
+            review_policy: AuthorizationMode = (
+                "full_auto"
+                if record.get("reviewPolicy") == "full_auto" or policy.get("mode") == "full_auto"
+                else "timeout_auto"
+            )
+            actor, review_role = _auto_actor(review_policy)
+            orphan_reason = "自动复核租约已超时（可能因控制面中断），已安全降级为人工确认。"
+            if await self._fallback_if_still_reviewing(
+                proposal_id, orphan_reason,
+                actor=actor, audit_decision="fallback_manual", review_role=review_role,
+                require_lease_expired=True,
+            ):
+                processed += 1
+                if self._webhook_notifier is not None:
+                    target_label = f"{thread.get('namespace', '')}/{thread.get('target', '')}".strip("/")
+                    self._webhook_notifier.notify(
+                        "auto_rejected_fallback",
+                        f"{review_role}租约超时降级人工",
+                        orphan_reason,
+                        target=target_label,
+                        thread_id=record["threadId"],
+                        proposal_id=proposal_id,
+                        mode=review_policy,
+                    )
         for proposal_id in due_ids:
             if await self._process_candidate(proposal_id):
                 processed += 1
@@ -266,7 +307,7 @@ class AutoApprovalCoordinator:
             record = change.state.setdefault("proposals", {}).get(proposal_id)
             if not record or record.get("status") != "pending" or record.get("autoReviewStatus") != "scheduled":
                 return False
-            if not verify_proposal(record):
+            if not verify_proposal(record, policy=self.approvals._policy):
                 return False
             now = datetime.now(UTC)
             auto_at = record.get("autoReviewAt")
@@ -305,6 +346,9 @@ class AutoApprovalCoordinator:
                 return True
 
             record["autoReviewStatus"] = "reviewing"
+            record["autoReviewLeaseUntil"] = (
+                now + timedelta(seconds=max(5.0, self.review_timeout) + 15.0)
+            ).isoformat()
             record["autoReviewReason"] = "模型正在执行自动审批前的独立安全复核…"
             updated_approval = {
                 **(thread.get("pendingApproval") or {}),
@@ -385,11 +429,11 @@ class AutoApprovalCoordinator:
         else:
             fallback_reason = reason
 
-        await self._fallback_if_still_reviewing(
+        transitioned = await self._fallback_if_still_reviewing(
             proposal_id, fallback_reason, actor=actor,
             audit_decision=fallback_decision, review_role=review_role,
         )
-        if self._webhook_notifier is not None:
+        if transitioned and self._webhook_notifier is not None:
             self._webhook_notifier.notify(
                 "auto_rejected_fallback",
                 f"{review_role}未批准或降级人工",
@@ -403,15 +447,25 @@ class AutoApprovalCoordinator:
 
     async def _fallback_if_still_reviewing(
         self, proposal_id: str, reason: str, *, actor: str, audit_decision: str, review_role: str,
-    ) -> None:
+        require_lease_expired: bool = False,
+    ) -> bool:
         async with self.store.change() as change:
             record = change.state.setdefault("proposals", {}).get(proposal_id)
             if not record or record.get("status") != "pending" or record.get("autoReviewStatus") != "reviewing":
-                return
+                return False
+            if require_lease_expired:
+                lease_until = record.get("autoReviewLeaseUntil")
+                if lease_until:
+                    try:
+                        if datetime.now(UTC) < datetime.fromisoformat(lease_until):
+                            return False
+                    except ValueError:
+                        pass
             thread = next((item for item in change.snapshot["threads"] if item["id"] == record["threadId"]), None)
             if not thread or (thread.get("pendingApproval") or {}).get("id") != proposal_id:
-                return
+                return False
             _mark_fallback(
                 change, thread, record, reason,
                 actor=actor, audit_decision=audit_decision, review_role=review_role,
             )
+            return True

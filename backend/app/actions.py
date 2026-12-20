@@ -20,7 +20,7 @@ from uuid import uuid4
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 from app.cluster import REQUEST_TIMEOUT, load_api_client
-from app.console import enqueue, timeline as router_message
+from app.console import append_audit, enqueue, timeline as router_message
 from app.policy import ClusterPolicy, load_policy
 from app.remediation import (
     ApplyResult, Reconciliation, RemediationAction, RemediationKind, RemediationPolicyViolation, remediation_target,
@@ -133,6 +133,7 @@ async def set_authorization_policy(
                     record["reviewPolicy"] = "manual"
                     record["autoReviewStatus"] = "manual"
                     record["autoReviewAt"] = None
+                    record.pop("autoReviewLeaseUntil", None)
                     record.pop("autoReviewReason", None)
                     updated_approval = {
                         **(thread.get("pendingApproval") or {}),
@@ -151,6 +152,7 @@ async def set_authorization_policy(
                 record["reviewPolicy"] = review_policy
                 record["autoReviewStatus"] = auto_status
                 record["autoReviewAt"] = auto_at
+                record.pop("autoReviewLeaseUntil", None)
                 record.pop("autoReviewReason", None)
                 updated_approval = {
                     **(thread.get("pendingApproval") or {}),
@@ -172,19 +174,11 @@ async def set_authorization_policy(
             change.snapshot["threads"] = [
                 updated_threads.get(item["id"], item) for item in change.snapshot["threads"]
             ]
-        audit = {
-            "id": "audit-" + uuid4().hex,
-            "time": timestamp(),
-            "actor": actor,
-            "thread": "",
-            "tool": "authorization_policy",
-            "target": "console/authorization-policy",
-            "risk": "POLICY",
-            "decision": mode,
-            "detail": f"权限分级切换为 {mode}（无应答自动复核超时 {policy['timeoutSeconds']}s）",
-        }
-        change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-        change.emit("audit.appended", audit)
+        append_audit(
+            change, actor=actor, thread_id="", tool="authorization_policy",
+            target="console/authorization-policy", risk="POLICY", decision=mode,
+            detail=f"权限分级切换为 {mode}（无应答自动复核超时 {policy['timeoutSeconds']}s）",
+        )
         change.emit("policy.updated", policy)
     if mode in {"timeout_auto", "full_auto"} and rescheduled and on_updated:
         on_updated()
@@ -750,10 +744,10 @@ class ApprovalService:
             and preview_plan.thread_id == thread_id
             and (preview_plan.kind == "scale" or self.remediation is not None)
         )
-        response = await self._decide(
+        response, applied = await self._commit_decision(
             thread_id, proposal_id, actor, "rejected", instruction, enqueue_followup=not can_repropose,
         )
-        if not can_repropose or preview_plan is None:
+        if not applied or not can_repropose or preview_plan is None:
             return response
 
         try:
@@ -781,6 +775,18 @@ class ApprovalService:
                       instruction: str | None = None, *, enqueue_followup: bool = True,
                       review_role: str = "人工审批", role_type: str = "human",
                       thinking: str | None = None, expected_auto_status: str | None = None) -> dict:
+        response, _ = await self._commit_decision(
+            thread_id, proposal_id, actor, decision, instruction,
+            enqueue_followup=enqueue_followup, review_role=review_role,
+            role_type=role_type, thinking=thinking, expected_auto_status=expected_auto_status,
+        )
+        return response
+
+    async def _commit_decision(self, thread_id: str, proposal_id: str, actor: str, decision: str,
+                               instruction: str | None = None, *, enqueue_followup: bool = True,
+                               review_role: str = "人工审批", role_type: str = "human",
+                               thinking: str | None = None,
+                               expected_auto_status: str | None = None) -> tuple[dict, bool]:
         response = {"accepted": True, "requestId": proposal_id}
         async with self.store.change() as change:
             record = change.state.setdefault("proposals", {}).get(proposal_id)
@@ -788,7 +794,7 @@ class ApprovalService:
                 raise LookupError(proposal_id)
             if (record.get("decision") == decision and record.get("reviewer") == actor
                     and record.get("instruction") == instruction and verify_proposal(record, policy=self._policy)):
-                return response
+                return response, False
             if record.get("status") != "pending" or not verify_proposal(record, policy=self._policy):
                 raise ValueError("The proposal is no longer valid")
             if expected_auto_status is not None and record.get("autoReviewStatus") != expected_auto_status:
@@ -834,7 +840,7 @@ class ApprovalService:
                             namespace=self._policy.namespace)
         if expired:
             raise ValueError("The proposal has expired")
-        return response
+        return response, True
 
 
 def _audit(change: Change, record: dict, actor: str, decision: str, detail: str) -> None:
@@ -842,13 +848,11 @@ def _audit(change: Change, record: dict, actor: str, decision: str, detail: str)
     action = record.get("action")
     tool = _REMEDIATION_DISPLAY[action["kind"]][0] if action else "k8s_scale_deployment"
     scope = action or record
-    audit = {
-        "id": "audit-" + uuid4().hex, "time": timestamp(), "actor": actor,
-        "thread": thread_id, "tool": tool, "target": f"{scope['namespace']}/{scope['deployment']}",
-        "risk": "HIGH_RISK", "decision": decision, "detail": detail[:500],
-    }
-    change.snapshot["auditLogs"] = [audit, *change.snapshot["auditLogs"][:299]]
-    change.emit("audit.appended", audit, thread_id)
+    append_audit(
+        change, actor=actor, thread_id=thread_id, tool=tool,
+        target=f"{scope['namespace']}/{scope['deployment']}", risk="HIGH_RISK",
+        decision=decision, detail=detail[:500], emit_thread=thread_id,
+    )
 
 
 def _expire_pending(change: Change, record: dict) -> None:
@@ -925,6 +929,14 @@ class ScaleActionExecutor:
                     continue
                 if job.get("availableAt", 0) > now:
                     continue
+                proposal = (_remediation_from_document(proposal_doc, policy=self._policy) if "action" in proposal_doc
+                            else _from_document(proposal_doc))
+                if job["attempts"] >= 8:
+                    self._record_result(
+                        change, proposal, job, proposal_doc, "failed",
+                        "action executor attempt limit exceeded",
+                    )
+                    continue
                 generation = uuid4().hex
                 job.update(
                     status="running", generation=generation, leaseUntil=now + _LEASE_SECONDS,
@@ -932,8 +944,6 @@ class ScaleActionExecutor:
                 )
                 job.setdefault("startedAt", now)
                 change.touch()
-                proposal = (_remediation_from_document(proposal_doc, policy=self._policy) if "action" in proposal_doc
-                            else _from_document(proposal_doc))
                 return ActionLease(proposal, generation, job["attempts"])
         return None
 
@@ -1050,7 +1060,9 @@ class ScaleActionExecutor:
                 return True
             if after.uid != proposal.target_uid or after.resource_version != proposal.resource_version:
                 await self._settle(lease, "stale", "target changed during apply")
-            elif isinstance(exc, (ValueError, ApiException)) and getattr(exc, "status", None) not in {429, 500, 502, 503, 504}:
+            elif isinstance(exc, ValueError) or (
+                isinstance(exc, ApiException) and exc.status not in {0, 429, 500, 502, 503, 504}
+            ):
                 await self._settle(lease, "failed", type(exc).__name__)
             else:
                 await self.retry(lease, type(exc).__name__)
@@ -1125,6 +1137,6 @@ class ScaleActionExecutor:
         async with self.store.change() as change:
             now = datetime.now(UTC)
             for proposal in change.state.get("proposals", {}).values():
-                if (proposal.get("status") == "pending" and verify_proposal(proposal)
+                if (proposal.get("status") == "pending" and verify_proposal(proposal, policy=self._policy)
                         and now >= datetime.fromisoformat(proposal["expiresAt"])):
                     _expire_pending(change, proposal)

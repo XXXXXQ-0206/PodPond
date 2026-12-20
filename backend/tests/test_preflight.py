@@ -84,7 +84,18 @@ def test_worker_team_progress_is_routed_through_the_private_gateway():
         "role": "diagnostician", "status": "running",
     }
     route_manifest = Path(__file__).resolve().parents[1] / "deploy/traefik-private.example.yaml"
-    assert "Path(`/api/v1/internal/worker/progress`)" in route_manifest.read_text(encoding="utf-8")
+    manifest_text = route_manifest.read_text(encoding="utf-8")
+    assert "Path(`/api/v1/internal/worker/progress`)" in manifest_text
+    for expected_owner, expected_method, expected_path in (
+        ("worker", "POST", "/internal/worker/mcp/call"),
+        ("operator", "GET", "/benchmark/live"),
+        ("operator", "GET", "/policy/authorization"),
+        ("operator", "GET", "/notifications/webhook"),
+    ):
+        matched = next(route for route in preflight.ROUTES if route[2] == expected_path)
+        assert matched[0] == expected_owner
+        assert matched[1] == expected_method
+        assert f"Path(`/api/v1{expected_path}`)" in manifest_text
 
 
 def test_tool_inventory_and_endpoint_permissions_remain_read_only_in_demo_app():

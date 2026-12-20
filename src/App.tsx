@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Component, useState, type ReactNode } from 'react';
 import type { PodStatus, SessionHistory } from './types/domain';
 import { ConsoleProvider } from './state/ConsoleProvider';
 import { useConsole } from './state/ConsoleContext';
@@ -70,6 +70,38 @@ function ConsoleApplication() {
   </div>;
 }
 
+export class ConsoleErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="app-shell" role="alert" style={{ padding: 32, display: 'grid', placeItems: 'center' }}>
+          <section className="panel" style={{ maxWidth: 480, width: '100%' }}>
+            <header className="panel-head"><span className="panel-title">界面渲染发生异常</span></header>
+            <div className="panel-body">
+              <p className="muted">控制台遇到未预期的渲染错误，已阻断崩溃扩散。你可以尝试恢复视图或重新加载控制台。</p>
+              <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+                <button type="button" className="toolbar-button primary" onClick={() => this.setState({ error: null })}>重试恢复</button>
+                <button type="button" className="toolbar-button secondary" onClick={() => window.location.reload()}>重新加载</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
-  return <ConsoleProvider><ConsoleApplication /></ConsoleProvider>;
+  return (
+    <ConsoleErrorBoundary>
+      <ConsoleProvider><ConsoleApplication /></ConsoleProvider>
+    </ConsoleErrorBoundary>
+  );
 }

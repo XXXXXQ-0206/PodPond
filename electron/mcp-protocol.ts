@@ -7,8 +7,31 @@ export interface McpRuntimeBridge {
   subscribeTools(listener: (tools: McpToolInfo[]) => void): () => void;
 }
 
-const BLOCKED_MUTATION_RE = /(?:^|[_-])(?:delete|remove|drop|destroy|exec|shell|run_command|apply|patch|scale|restart|kill|terminate|write|create|update|set|put|post|modify|mutate|rollback)(?:$|[_-])/i;
+const BLOCKED_MUTATION_RE = /^(?:delete|remove|drop|destroy|exec|execute|shell|apply|patch|scale|restart|kill|terminate|write|create|update|set|put|post|modify|mutate|rollback)$/i;
 const MAX_SERVERS = 16;
+
+function tokenizeMcpToolName(toolName: string): string[] {
+  const tokens: string[] = [];
+  for (const segment of toolName.split(/[_.:/-]+/)) {
+    if (!segment) continue;
+    const splitCamel = segment
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+    for (const part of splitCamel.split(/\s+/)) {
+      if (part) tokens.push(part.toLowerCase());
+    }
+  }
+  return tokens;
+}
+
+export function isBlockedMutationName(toolName: string): boolean {
+  const tokens = tokenizeMcpToolName(toolName);
+  for (let i = 0; i < tokens.length; i++) {
+    if (BLOCKED_MUTATION_RE.test(tokens[i])) return true;
+    if (tokens[i] === 'run' && (tokens[i + 1] === 'command' || tokens[i + 1] === 'cmd')) return true;
+  }
+  return false;
+}
 
 export interface RawMcpTool {
   name?: unknown;
@@ -93,7 +116,7 @@ export function assertReadOnlyMcpTool(toolName: string, rawTool?: RawMcpTool): v
     throw new Error('MCP 工具名称无效。');
   }
   const annotations = rawTool?.annotations;
-  if (annotations?.destructiveHint === true || annotations?.readOnlyHint === false || BLOCKED_MUTATION_RE.test(toolName)) {
+  if (annotations?.destructiveHint === true || annotations?.readOnlyHint === false || isBlockedMutationName(toolName)) {
     throw new Error('为保障生产安全，MCP 扩展通道当前仅允许执行只读查询类工具，变更操作请使用内置 HITL 审批流程。');
   }
 }
@@ -123,20 +146,64 @@ export function sanitizeMcpToolAlias(index: number, toolName: string): string {
   return `mcp_${index}_${cleaned || 'tool'}`;
 }
 
+type JsonRpcEnvelope = {
+  id?: unknown;
+  error?: { message?: unknown; code?: unknown };
+  result?: unknown;
+};
+
+function extractSsePayloads(rawText: string): string[] {
+  const payloads: string[] = [];
+  const blocks = rawText.split(/\r?\n\r?\n/);
+  for (const block of blocks) {
+    const dataLines = block
+      .split(/\r?\n/)
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trim())
+      .filter(Boolean);
+    if (dataLines.length === 0) continue;
+    const joined = dataLines.join('\n');
+    try {
+      JSON.parse(joined);
+      payloads.push(joined);
+    } catch {
+      payloads.push(...dataLines);
+    }
+  }
+  return payloads;
+}
+
 export function parseJsonRpcResponse(rawText: string, expectedId: number): unknown {
   const trimmed = rawText.trim();
   if (!trimmed) throw new Error('MCP 服务未返回有效响应。');
-  const dataLines = trimmed.split(/\r?\n/).filter(line => line.startsWith('data:'));
-  const candidate = dataLines.length > 0
-    ? dataLines.map(line => line.slice(5).trim()).filter(Boolean).at(-1) ?? ''
-    : trimmed;
-  const parsed = JSON.parse(candidate) as { id?: unknown; error?: { message?: unknown; code?: unknown }; result?: unknown };
-  if (parsed.id !== undefined && parsed.id !== expectedId) {
-    throw new Error('MCP 响应编号不匹配。');
+  const hasSseData = trimmed.split(/\r?\n/).some(line => line.startsWith('data:'));
+  const candidates = hasSseData ? extractSsePayloads(trimmed) : [trimmed];
+  let matched: JsonRpcEnvelope | undefined;
+  let sawMismatchedId = false;
+
+  for (const candidate of candidates) {
+    const raw = JSON.parse(candidate) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('MCP 服务未返回有效响应。');
+    }
+    const parsed = raw as JsonRpcEnvelope;
+    // Ignore JSON-RPC server notification frames that carry no id.
+    if (parsed.id === undefined) continue;
+    if (parsed.id !== expectedId) {
+      sawMismatchedId = true;
+      continue;
+    }
+    matched = parsed;
+    break;
   }
-  if (parsed.error) {
-    const msg = typeof parsed.error.message === 'string' ? parsed.error.message : 'MCP 调用返回错误。';
+
+  if (!matched) {
+    if (sawMismatchedId) throw new Error('MCP 响应编号不匹配。');
+    throw new Error('MCP 服务未返回有效响应。');
+  }
+  if (matched.error) {
+    const msg = typeof matched.error.message === 'string' ? matched.error.message : 'MCP 调用返回错误。';
     throw new Error(msg);
   }
-  return parsed.result;
+  return matched.result;
 }

@@ -93,7 +93,10 @@ class Settings(BaseSettings):
             raise ValueError("Configure both the action executor endpoint and credential")
         if self.notify_webhook_url:
             from app.notifications import validate_webhook_url
-            validate_webhook_url(self.notify_webhook_url.get_secret_value())
+            validate_webhook_url(
+                self.notify_webhook_url.get_secret_value(),
+                allow_loopback=self.environment != "production",
+            )
         if self.environment == "production" and (
             not self.database_url
             or driver != "postgresql+asyncpg"

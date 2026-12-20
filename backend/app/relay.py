@@ -29,12 +29,17 @@ TICKET_TTL = 20
 SESSION_TTL = 300
 MAX_DEVICES = 8
 TEXT_LIMIT = 12_000
-SENSITIVE = re.compile(r"(?i)(?:authorization\s*:\s*bearer\s+|(?:api[-_ ]?key|password|secret|token)\s*[:=]\s*)[^\s,;]+")
-MCP_MUTATION_RE = re.compile(
-    r"(?:^|[_-])(?:delete|remove|drop|destroy|exec|shell|run_command|apply|patch|scale|restart|kill|terminate|"
-    r"write|create|update|set|put|post|modify|mutate|rollback)(?:$|[_-])",
-    re.I,
-)
+SENSITIVE = re.compile(r"(?i)(?:(?:authorization\s*:\s*)?bearer\s+|(?:api[-_ ]?key|password|secret|token)\s*[:=]\s*)[^\s,;]+")
+_SENSITIVE_KEY_RE = re.compile(r"(?i)password|secret|authorization|apikey|access.?token")
+_MCP_MUTATION_WORDS = frozenset({
+    "delete", "remove", "drop", "destroy", "exec", "execute", "shell", "apply", "patch",
+    "scale", "restart", "kill", "terminate", "write", "create", "update", "set", "put",
+    "post", "modify", "mutate", "rollback",
+})
+_MCP_MUTATION_BIGRAMS = frozenset({("run", "command"), ("run", "cmd")})
+_CAMEL_BOUNDARY_1 = re.compile(r"([a-z0-9])([A-Z])")
+_CAMEL_BOUNDARY_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_MCP_SPLIT = re.compile(r"[_.:/-]+")
 _MCP_SERVER_ID = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 _MCP_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_.:/-]{1,128}$")
 _MODEL_ID = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
@@ -47,11 +52,23 @@ EXTENDED_SCOPE_VERSION = "assigned-observation-v2"
 TEAM_SCOPE_VERSION = "assigned-observation-v3"
 DRILLDOWN_SCOPE_VERSION = "assigned-observation-v4"
 TEAM_TOOL = "delegate_sre_team"
+MCP_TOOL = "query_mcp_tool"
 TEAM_ROLES = ("diagnostician", "recovery_reviewer")
 MAX_TEAM_PROMPT_CHARS = 3000
 MAX_TEAM_RESULT_CHARS = 4000
+MAX_TOOL_DESCRIPTION_CHARS = 2048
 MAX_SOCKET_JOBS = 4
 MAX_DRILLDOWN_OBSERVATIONS = 3
+MAX_MCP_CALLS = 2
+MAX_CONTINUATION_TURNS = 3
+
+
+def is_mcp_mutation_tool(name: str) -> bool:
+    split_camel = _CAMEL_BOUNDARY_2.sub(r"\1_\2", _CAMEL_BOUNDARY_1.sub(r"\1_\2", name))
+    tokens = [token.lower() for token in _MCP_SPLIT.split(split_camel) if token]
+    if any(token in _MCP_MUTATION_WORDS for token in tokens):
+        return True
+    return any((tokens[index], tokens[index + 1]) in _MCP_MUTATION_BIGRAMS for index in range(len(tokens) - 1))
 
 
 def scope_version(request: Request) -> int:
@@ -102,19 +119,22 @@ def bounded_evidence(value, depth: int = 0):
     if depth > 6:
         return "[truncated]"
     if isinstance(value, dict):
-        return {
-            str(key)[:80]: bounded_evidence(item, depth + 1)
-            for key, item in list(value.items())[:32]
-            if not re.search(r"(?i)password|secret|authorization|apikey|access.?token", str(key))
-        }
+        out = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= 32:
+                break
+            key_str = str(key)
+            if not _SENSITIVE_KEY_RE.search(key_str):
+                out[key_str[:80]] = bounded_evidence(item, depth + 1)
+        return out
     if isinstance(value, list):
         return [bounded_evidence(item, depth + 1) for item in value[:30]]
     return clean_text(value, 500) if isinstance(value, str) else value
 
 
-def observation_scope(request: dict) -> set[str]:
+def observation_scope(request: dict, *, allow_mcp: bool = True) -> set[str]:
     tools = request.get("tools", [])
-    if not isinstance(tools, list) or len(tools) > 2:
+    if not isinstance(tools, list) or len(tools) > 3:
         raise ValueError
     if not tools:
         return set()
@@ -127,14 +147,13 @@ def observation_scope(request: dict) -> set[str]:
                 or not isinstance(function.get("name"), str)):
             raise ValueError
         if "description" in function and (not isinstance(function["description"], str)
-                                           or len(function["description"]) > 1024):
+                                           or len(function["description"]) > MAX_TOOL_DESCRIPTION_CHARS):
             raise ValueError
         names.append(function.get("name"))
-    if names not in ([TOOL], [TOOL, TEAM_TOOL]):
+    allowed_shapes = ([TOOL], [TOOL, TEAM_TOOL], [TOOL, TEAM_TOOL, MCP_TOOL]) if allow_mcp else ([TOOL], [TOOL, TEAM_TOOL])
+    if names not in allowed_shapes:
         raise ValueError
     function = tools[0]["function"]
-    if set(function) - {"name", "description", "parameters"}:
-        raise ValueError
     if "parameters" not in function:
         if names != [TOOL]:
             raise ValueError
@@ -157,10 +176,53 @@ def observation_scope(request: dict) -> set[str]:
         raise ValueError
     if names == [TOOL] and len(values) != 1 and set(values) != LEGACY_OBSERVATIONS:
         raise ValueError
-    if names == [TOOL, TEAM_TOOL]:
+    if len(tools) >= 2:
         if not team_schema_is_valid(tools[1]):
             raise ValueError
+    if len(tools) == 3:
+        if not mcp_schema_is_valid(tools[2]):
+            raise ValueError
     return set(values)
+
+
+def mcp_tool_schema(description: str | None = None) -> dict:
+    return {"type": "function", "function": {
+        "name": MCP_TOOL,
+        "description": (
+            clean_text(description, MAX_TOOL_DESCRIPTION_CHARS)
+            if description is not None
+            else "Query an authorized read-only desktop MCP tool after collecting primary Kubernetes observations."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "serverId": {"type": "string"},
+                "toolName": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+            "required": ["serverId", "toolName"],
+            "additionalProperties": False,
+        },
+    }}
+
+
+def mcp_schema_is_valid(item: dict) -> bool:
+    expected = mcp_tool_schema()["function"]["parameters"]
+    function = item.get("function") if isinstance(item, dict) else None
+    if not isinstance(function, dict):
+        return False
+    description = function.get("description")
+    if "description" in function and (not isinstance(description, str) or len(description) > MAX_TOOL_DESCRIPTION_CHARS):
+        return False
+    schema = function.get("parameters")
+    return (
+        item.get("type") == "function"
+        and set(item) == {"type", "function"}
+        and not (set(function) - {"name", "description", "parameters"})
+        and function.get("name") == MCP_TOOL
+        and isinstance(schema, dict)
+        and schema == expected
+    )
 
 
 def observation_tools(scope: set[str]) -> list[dict]:
@@ -227,6 +289,8 @@ def required_scope_version(request: dict) -> int:
     if not tools:
         return 0
     scope = observation_scope(request)
+    if len(tools) >= 3:
+        return 4
     if len(tools) == 2:
         return 4 if len(scope) > 1 else 3
     return 2 if scope - LEGACY_OBSERVATIONS else 0
@@ -256,15 +320,21 @@ def team_schema_is_valid(item: dict) -> bool:
     return True
 
 
-def valid_call(call, scope: set[str], *, allow_team: bool = False) -> dict:
+def valid_call(call, scope: set[str], *, allow_team: bool = False, allow_mcp: bool = False) -> dict:
     if (not isinstance(call, dict) or call.get("type") != "function"
             or not isinstance(call.get("id"), str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", call["id"])):
         raise ValueError
     function = call.get("function")
-    if not isinstance(function, dict) or function.get("name") not in ({TOOL, TEAM_TOOL} if allow_team else {TOOL}):
+    allowed_names = {TOOL}
+    if allow_team:
+        allowed_names.add(TEAM_TOOL)
+    if allow_mcp:
+        allowed_names.add(MCP_TOOL)
+    if not isinstance(function, dict) or function.get("name") not in allowed_names:
         raise ValueError
     arguments = function.get("arguments")
-    if not isinstance(arguments, str) or len(arguments) > (8192 if function["name"] == TEAM_TOOL else 200):
+    max_arg_len = 8192 if function["name"] in {TEAM_TOOL, MCP_TOOL} else 200
+    if not isinstance(arguments, str) or len(arguments) > max_arg_len:
         raise ValueError
     parsed = json.loads(arguments)
     if function["name"] == TEAM_TOOL:
@@ -286,6 +356,24 @@ def valid_call(call, scope: set[str], *, allow_team: bool = False) -> dict:
         return {"id": call["id"], "type": "function", "function": {
             "name": TEAM_TOOL, "arguments": json.dumps({"delegations": cleaned}, ensure_ascii=False, separators=(",", ":")),
         }}
+    if function["name"] == MCP_TOOL:
+        if (not allow_mcp or not isinstance(parsed, dict)
+                or not {"serverId", "toolName"} <= set(parsed) <= {"serverId", "toolName", "arguments"}):
+            raise ValueError
+        server_id = parsed["serverId"]
+        tool_name = parsed["toolName"]
+        if (not isinstance(server_id, str) or not isinstance(tool_name, str)
+                or not _MCP_SERVER_ID.fullmatch(server_id) or not _MCP_TOOL_NAME.fullmatch(tool_name)
+                or is_mcp_mutation_tool(tool_name)):
+            raise ValueError
+        cleaned_mcp: dict = {"serverId": server_id, "toolName": tool_name}
+        if "arguments" in parsed and parsed["arguments"] is not None:
+            if not isinstance(parsed["arguments"], dict):
+                raise ValueError
+            cleaned_mcp["arguments"] = bounded_evidence(parsed["arguments"])
+        return {"id": call["id"], "type": "function", "function": {
+            "name": MCP_TOOL, "arguments": json.dumps(cleaned_mcp, ensure_ascii=False, separators=(",", ":")),
+        }}
     if (not isinstance(parsed, dict) or set(parsed) != {"observation"}
             or not isinstance(parsed["observation"], str) or parsed["observation"] not in scope):
         raise ValueError
@@ -294,17 +382,27 @@ def valid_call(call, scope: set[str], *, allow_team: bool = False) -> dict:
 
 
 def team_progress(
-    messages: list[dict], *, max_observations: int = 1,
-) -> tuple[list[str], bool, str | None, set[str]]:
+    messages: list[dict], *, max_observations: int = 1, allow_mcp: bool = False,
+) -> tuple[list[str], int, bool, str | None, set[str], int]:
     observed_kinds: list[str] = []
+    mcp_calls = 0
     delegated = False
     pending_id = None
     pending_name = None
     pending_obs: str | None = None
     call_ids = set()
+    continuations = 0
+    awaiting_continuation_user = False
     for message in messages:
         role = message["role"]
+        if awaiting_continuation_user:
+            if role != "user":
+                raise ValueError
+            awaiting_continuation_user = False
+            continue
         if role == "assistant" and "tool_calls" in message:
+            if continuations > 0:
+                raise ValueError
             call = message["tool_calls"][0]
             call_id = call["id"]
             name = call["function"]["name"]
@@ -317,6 +415,10 @@ def team_progress(
                 if kind in observed_kinds:
                     raise ValueError
                 pending_obs = kind
+            elif name == MCP_TOOL:
+                if not allow_mcp or not observed_kinds or delegated or pending_id is not None or mcp_calls >= MAX_MCP_CALLS:
+                    raise ValueError
+                pending_obs = None
             elif name == TEAM_TOOL:
                 if not observed_kinds or delegated or pending_id is not None:
                     raise ValueError
@@ -332,19 +434,34 @@ def team_progress(
                 valid_team_result(message.get("content", ""))
             if pending_name == TOOL and pending_obs is not None:
                 observed_kinds.append(pending_obs)
+            elif pending_name == MCP_TOOL:
+                mcp_calls += 1
             delegated = delegated or pending_name == TEAM_TOOL
             pending_id, pending_name, pending_obs = None, None, None
         elif role == "assistant" and pending_id is None:
-            raise ValueError
-    return observed_kinds, delegated, pending_id, call_ids
+            content = message.get("content")
+            if not delegated or continuations >= MAX_CONTINUATION_TURNS or not isinstance(content, str) or not content.strip():
+                raise ValueError
+            continuations += 1
+            awaiting_continuation_user = True
+    if awaiting_continuation_user:
+        raise ValueError
+    return observed_kinds, mcp_calls, delegated, pending_id, call_ids, continuations
 
 
-def model_request(payload: dict) -> dict:
-    scope = observation_scope(payload)
+def model_request(payload: dict, *, allow_mcp: bool = True) -> dict:
+    scope = observation_scope(payload, allow_mcp=allow_mcp)
     messages = payload.get("messages")
-    team_enabled = len(payload.get("tools", [])) == 2
+    tools = payload.get("tools", [])
+    team_enabled = len(tools) >= 2
+    mcp_enabled = len(tools) == 3
     max_observations = min(MAX_DRILLDOWN_OBSERVATIONS, len(scope)) if team_enabled else 1
-    max_messages = 18 if team_enabled and len(scope) > 1 else 12
+    if mcp_enabled or (team_enabled and len(scope) > 1):
+        max_messages = 24
+    elif team_enabled:
+        max_messages = 16
+    else:
+        max_messages = 12
     if not isinstance(messages, list) or not 2 <= len(messages) <= max_messages:
         raise ValueError
     normalized = []
@@ -352,7 +469,10 @@ def model_request(payload: dict) -> dict:
     pending_name = None
     pending_obs: str | None = None
     observed_kinds: list[str] = []
+    mcp_calls = 0
     delegated = False
+    continuations = 0
+    awaiting_continuation_user = False
     call_ids = set()
     for message in messages:
         if not isinstance(message, dict) or message.get("role") not in {"system", "user", "assistant", "tool"}:
@@ -362,6 +482,10 @@ def model_request(payload: dict) -> dict:
                 or ("tool_calls" in message and role != "assistant")
                 or ("tool_call_id" in message and role != "tool")):
             raise ValueError
+        if awaiting_continuation_user:
+            if role != "user":
+                raise ValueError
+            awaiting_continuation_user = False
         entry = {"role": role}
         content = message.get("content")
         if content is not None:
@@ -369,9 +493,9 @@ def model_request(payload: dict) -> dict:
                 raise ValueError
             entry["content"] = clean_text(content)
         if role == "assistant" and "tool_calls" in message:
-            if not isinstance(message["tool_calls"], list) or len(message["tool_calls"]) != 1:
+            if continuations > 0 or not isinstance(message["tool_calls"], list) or len(message["tool_calls"]) != 1:
                 raise ValueError
-            call = valid_call(message["tool_calls"][0], scope, allow_team=team_enabled)
+            call = valid_call(message["tool_calls"][0], scope, allow_team=team_enabled, allow_mcp=mcp_enabled)
             name = call["function"]["name"]
             if call["id"] in call_ids:
                 raise ValueError
@@ -382,6 +506,10 @@ def model_request(payload: dict) -> dict:
                 if kind in observed_kinds:
                     raise ValueError
                 pending_obs = kind
+            elif name == MCP_TOOL:
+                if not mcp_enabled or not observed_kinds or delegated or pending_tool is not None or mcp_calls >= MAX_MCP_CALLS:
+                    raise ValueError
+                pending_obs = None
             elif name == TEAM_TOOL:
                 if not team_enabled or not observed_kinds or delegated or pending_tool is not None:
                     raise ValueError
@@ -390,6 +518,11 @@ def model_request(payload: dict) -> dict:
             entry["tool_calls"] = [call]
             pending_tool = call["id"]
             pending_name = name
+        elif role == "assistant" and team_enabled:
+            if not delegated or continuations >= MAX_CONTINUATION_TURNS or not isinstance(content, str) or not content.strip():
+                raise ValueError
+            continuations += 1
+            awaiting_continuation_user = True
         if role == "tool":
             tool_id = message.get("tool_call_id")
             if pending_tool is None or tool_id != pending_tool or content is None:
@@ -400,18 +533,24 @@ def model_request(payload: dict) -> dict:
             entry["tool_call_id"] = tool_id
             if pending_name == TOOL and pending_obs is not None:
                 observed_kinds.append(pending_obs)
+            elif pending_name == MCP_TOOL:
+                mcp_calls += 1
             delegated = delegated or pending_name == TEAM_TOOL
             pending_tool = None
             pending_name = None
             pending_obs = None
         normalized.append(entry)
-    if pending_tool is not None:
+    if pending_tool is not None or awaiting_continuation_user:
         raise ValueError
-    result = {"messages": normalized, "max_tokens": 2000 if (team_enabled and len(scope) > 1) else 1200}
+    max_tokens = 2400 if mcp_enabled else (2000 if (team_enabled and len(scope) > 1) else 1200)
+    result = {"messages": normalized, "max_tokens": max_tokens}
     if scope:
         result["tools"] = observation_tools(scope)
         if team_enabled:
             result["tools"].append(team_tool_schema())
+        if mcp_enabled:
+            raw_mcp_desc = tools[2]["function"].get("description")
+            result["tools"].append(mcp_tool_schema(raw_mcp_desc))
     requested_model = payload.get("requested_model")
     if isinstance(requested_model, str):
         clean_model = requested_model.strip()
@@ -429,18 +568,21 @@ def model_response(payload: dict, request: dict) -> dict:
             raise ValueError
         result = {"role": "assistant", "content": clean_text(message.get("content") or "")}
         calls = message.get("tool_calls")
+        tools = request.get("tools", [])
         scope = observation_scope(request)
-        team_enabled = len(request.get("tools", [])) == 2
+        team_enabled = len(tools) >= 2
+        mcp_enabled = len(tools) == 3
         max_observations = min(MAX_DRILLDOWN_OBSERVATIONS, len(scope)) if team_enabled else 1
-        observed_kinds, delegated, pending_id, call_ids = (
-            team_progress(request["messages"], max_observations=max_observations)
+        observed_kinds, mcp_calls, delegated, pending_id, call_ids, continuations = (
+            team_progress(request["messages"], max_observations=max_observations, allow_mcp=mcp_enabled)
             if team_enabled
-            else ([], False, None, set())
+            else ([], 0, False, None, set(), 0)
         )
         if calls:
-            if not isinstance(calls, list) or len(calls) != 1 or reason != "tool_calls" or pending_id is not None:
+            if (not isinstance(calls, list) or len(calls) != 1 or reason != "tool_calls"
+                    or pending_id is not None or continuations > 0):
                 raise ValueError
-            call = valid_call(calls[0], scope, allow_team=team_enabled)
+            call = valid_call(calls[0], scope, allow_team=team_enabled, allow_mcp=mcp_enabled)
             if call["id"] in call_ids:
                 raise ValueError
             name = call["function"]["name"]
@@ -450,6 +592,9 @@ def model_response(payload: dict, request: dict) -> dict:
                         raise ValueError
                     kind = json.loads(call["function"]["arguments"])["observation"]
                     if kind in observed_kinds:
+                        raise ValueError
+                elif name == MCP_TOOL:
+                    if not mcp_enabled or not observed_kinds or delegated or mcp_calls >= MAX_MCP_CALLS:
                         raise ValueError
                 elif name == TEAM_TOOL:
                     if not observed_kinds or delegated:
@@ -497,7 +642,7 @@ def sanitize_mcp_tools(raw_tools: object) -> list[dict]:
         server_name = clean_text(str(item.get("serverName") or server_id).strip(), 64)
         name = str(item.get("name") or "").strip()
         if (not _MCP_SERVER_ID.fullmatch(server_id) or not _MCP_TOOL_NAME.fullmatch(name)
-                or MCP_MUTATION_RE.search(name)):
+                or is_mcp_mutation_tool(name)):
             continue
         key = (server_id, name)
         if key in seen:
@@ -602,9 +747,16 @@ class Relay:
         ]
         if not sessions:
             raise HTTPException(503, "Model relay session is offline")
+        succeeded = 0
         for session in sessions:
-            await session["set_model"](clean)
+            try:
+                await session["set_model"](clean)
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                continue
             session["activeModel"] = clean
+            succeeded += 1
+        if succeeded == 0:
+            raise HTTPException(503, "Model relay session is offline")
         return self.model_catalog()
 
     async def optimize_prompt(self, payload: dict, *, timeout: float = 45.0) -> dict:
@@ -630,6 +782,7 @@ class Relay:
             raise HTTPException(503, "Desktop model relay is offline")
         stream_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=256)
         runner = asyncio.create_task(sessions[0]["optimize_prompt"]({**payload, "stream": True}, timeout=timeout, stream_queue=stream_queue))
+        accumulated_text = ""
         try:
             while True:
                 if runner.done() and stream_queue.empty():
@@ -648,7 +801,13 @@ class Relay:
                 except TimeoutError:
                     continue
                 if item.get("type") == "delta":
-                    yield item
+                    delta = str(item.get("delta") or "")[:4000]
+                    raw_acc = item.get("accumulated")
+                    if isinstance(raw_acc, str) and raw_acc:
+                        accumulated_text = raw_acc[:16_000]
+                    else:
+                        accumulated_text = (accumulated_text + delta)[:16_000]
+                    yield {"type": "delta", "delta": delta, "accumulated": accumulated_text}
                 elif item.get("type") == "done":
                     raw_result = await runner
                     yield {
@@ -665,6 +824,10 @@ class Relay:
                 runner.cancel()
             detail = getattr(exc, "detail", None) or str(exc) or "Desktop prompt optimization failed"
             yield {"type": "error", "error": str(detail)}
+        finally:
+            if not runner.done():
+                runner.cancel()
+            await asyncio.gather(runner, return_exceptions=True)
 
     def update_mcp_tools(self, session_id: str, raw_tools: object) -> list[dict]:
         session = self._mcp_sessions.get(session_id)
@@ -690,7 +853,7 @@ class Relay:
     ) -> dict:
         if not _MCP_SERVER_ID.fullmatch(server_id) or not _MCP_TOOL_NAME.fullmatch(tool_name):
             raise HTTPException(422, "Invalid MCP tool identifier")
-        if MCP_MUTATION_RE.search(tool_name):
+        if is_mcp_mutation_tool(tool_name):
             raise HTTPException(403, "MCP extension channel permits read-only tools only")
         safe_args = arguments if isinstance(arguments, dict) else {}
         for session in list(self._mcp_sessions.values()):
@@ -1151,9 +1314,11 @@ async def desktop_session(socket: WebSocket) -> None:
                     stream_q = pending_optimize_streams.get(call_id) if isinstance(call_id, str) else None
                     if stream_q is not None:
                         delta = str(message.get("delta") or "")[:4000]
-                        accumulated = str(message.get("accumulated") or "")[:16_000]
+                        event: dict = {"type": "delta", "delta": delta}
+                        if message.get("accumulated") is not None:
+                            event["accumulated"] = str(message.get("accumulated") or "")[:16_000]
                         try:
-                            stream_q.put_nowait({"type": "delta", "delta": delta, "accumulated": accumulated})
+                            stream_q.put_nowait(event)
                         except asyncio.QueueFull:
                             pass
                 elif msg_type == "optimize_prompt_result":
@@ -1250,8 +1415,9 @@ async def complete(job_id: str, request: Request, operator: operator_auth) -> Re
 async def completion(request: Request) -> dict | StreamingResponse:
     internal_auth(request, request.app.state.settings.model_relay_token)
     raw = await read_document(request)
+    broker = _broker(request)
     try:
-        payload = model_request(raw)
+        payload = model_request(raw, allow_mcp=bool(broker.mcp_tools()))
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(422, "Invalid Norma model request") from None
     requested_model = request.headers.get("x-podpond-requested-model")
@@ -1260,7 +1426,6 @@ async def completion(request: Request) -> dict | StreamingResponse:
         if not _MODEL_ID.fullmatch(clean_model):
             raise HTTPException(422, "Invalid requested model")
         payload["requested_model"] = clean_model
-    broker = _broker(request)
     job_id = await broker.queue(payload)
     result = await broker.result(job_id)
     if result is None:

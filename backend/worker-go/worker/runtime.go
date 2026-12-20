@@ -15,10 +15,17 @@ import (
 	"github.com/Autumn-27/norma/tool"
 )
 
+const (
+	maxSessionToolOutputChars = 72 * 1024
+	maxTraceEvents            = 11
+)
+
 type Runner struct {
-	provider llm.Provider
-	reader   ReadClient
-	reporter ProgressReporter
+	provider          llm.Provider
+	reader            ReadClient
+	reporter          ProgressReporter
+	heartbeatInterval time.Duration
+	claimPollDelay    time.Duration
 }
 
 func NewRunner(provider llm.Provider, reader ReadClient, reporters ...ProgressReporter) *Runner {
@@ -43,27 +50,13 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 	}
 	assignedObservation := &teamObservation{}
 	obsCount := 0
-	readTool := observationTool(task, runner.reader, assignedObservation.recordKind)
-	tools := []tool.CoreTool{
-		readTool,
-		buildTeamAgentTool(activeProvider, runner.reporter, task, assignedObservation),
-	}
-	allowedTools := []string{"observe_demo_app", "delegate_sre_team"}
 	allowed := task.effectiveAllowed()
-	drilldown := len(allowed) > 1
-	maxObs := 1
+	maxObs := task.effectiveMaxObservations()
 	maxTurns := 3
 	maxTokens := 1200
-	teamPromptSuffix := "Call delegate_sre_team exactly once with both fixed roles (diagnostician and recovery_reviewer) in a single delegations array; keep each role prompt concise (under 600 chars) because observation evidence is attached automatically."
-	obsPrompt := "Never perform a cluster mutation. Call observe_demo_app exactly once, then " + teamPromptSuffix
-	if drilldown {
-		maxObs = min(3, len(allowed))
+	if len(allowed) > 1 {
 		maxTurns = 6
 		maxTokens = 2000
-		obsPrompt = fmt.Sprintf(
-			"Never perform a cluster mutation. First call observe_demo_app with %q. If the evidence shows an anomaly or incomplete cause, you may call observe_demo_app up to %d more distinct read-only kinds on the same target (maximum %d total observations), then %s",
-			task.Observation, maxObs-1, maxObs, teamPromptSuffix,
-		)
 	}
 	thinkingGuidance := ""
 	switch task.ThinkingLevel {
@@ -87,11 +80,23 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 		maxTurns = max(maxTurns, 8)
 		thinkingGuidance = "Thinking effort is ULTRA: apply maximum analytical rigor, examining all authorized dimensions, operator attachments, and cascading dependency risks."
 	}
+	teamPromptSuffix := "Call delegate_sre_team exactly once with both fixed roles (diagnostician and recovery_reviewer) in a single delegations array; keep each role prompt concise (under 600 chars) because observation evidence is attached automatically."
+	obsPrompt := "Never perform a cluster mutation. Call observe_demo_app exactly once, then " + teamPromptSuffix
+	if maxObs > 1 {
+		obsPrompt = fmt.Sprintf(
+			"Never perform a cluster mutation. First call observe_demo_app with %q. If the evidence shows an anomaly or incomplete cause, you may call observe_demo_app up to %d more distinct read-only kinds on the same target (maximum %d total observations), then %s",
+			task.Observation, maxObs-1, maxObs, teamPromptSuffix,
+		)
+	}
+	readTool := observationTool(task, runner.reader, assignedObservation.recordKind)
+	tools := []tool.CoreTool{
+		readTool,
+		buildTeamAgentTool(activeProvider, runner.reporter, task, assignedObservation),
+	}
+	allowedTools := []string{"observe_demo_app", "delegate_sre_team"}
 	hasMCPTools := false
 	if mcpClient, ok := runner.reader.(MCPClient); ok && len(task.MCPTools) > 0 {
 		hasMCPTools = true
-		mcpCount := 0
-		_ = mcpCount
 		tools = append(tools, mcpQueryTool(task, mcpClient, func() bool {
 			return obsCount > 0 && assignedObservation.has()
 		}))
@@ -124,11 +129,7 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 		for _, att := range task.Attachments {
 			sb.WriteString(fmt.Sprintf("\n--- File: %s (%s, %d bytes) ---\n%s", att.Name, att.Kind, att.Size, att.Content))
 		}
-		if sb.Len() > 11_500 {
-			promptInput = sb.String()[:11_500]
-		} else {
-			promptInput = sb.String()
-		}
+		promptInput = truncateUTF8Bytes(sb.String(), 11_500)
 	}
 	sessionCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
@@ -141,14 +142,16 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 		MaxTurns:               maxTurns,
 		MaxDuration:            100 * time.Second,
 		MaxTokens:              maxTokens,
+		MaxToolOutputChars:     maxSessionToolOutputChars,
 		DisableBackgroundTasks: true,
 	})
 	defer session.Close()
 
-	trace := make([]TraceEvent, 0, 8)
+	trace := make([]TraceEvent, 0, maxTraceEvents)
 	result := Result{TaskID: task.ID, LeaseToken: task.LeaseToken}
 	seenObs := make(map[ObservationKind]bool, maxObs)
 	mcpCount := 0
+	var pendingMCPValid bool
 	var pendingMCPArgs map[string]any
 	var pendingMCPToolName string
 	seenRefs := make(map[string]bool)
@@ -157,20 +160,27 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 	pendingToolName := ""
 	var pendingObsKind ObservationKind
 	delegatedReports := make(map[AgentRole]AgentReport, 2)
+	var finalText strings.Builder
 	for event, err := range session.Prompt(sessionCtx, promptInput) {
 		if err != nil {
 			return Result{}, err
 		}
 		switch event.Kind {
+		case harness.KindText:
+			finalText.WriteString(event.Text)
 		case harness.KindToolUse:
 			if event.ToolUse == nil {
 				continue
 			}
+			finalText.Reset()
 			if pendingToolID != "" || hasDelegation {
 				return Result{}, errors.New("worker requested an overlapping or repeated tool call")
 			}
 			pendingToolID = event.ToolUse.ID
 			pendingToolName = event.ToolUse.Name
+			pendingMCPValid = false
+			pendingMCPToolName = ""
+			pendingMCPArgs = nil
 			switch event.ToolUse.Name {
 			case "observe_demo_app":
 				if obsCount >= maxObs {
@@ -186,32 +196,27 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 					return Result{}, errors.New("worker requested an observation outside its assignment")
 				}
 				pendingObsKind = kind
-				appendTrace(&trace, TraceEvent{Kind: "tool_call", Tool: event.ToolUse.Name,
-					Arguments: map[string]any{"observation": string(kind)}})
 			case "query_mcp_tool":
 				if !hasMCPTools || obsCount == 0 || mcpCount >= 2 {
 					return Result{}, errors.New("worker requested an unauthorized MCP tool call")
 				}
-				parsed, err := decodeMCPQuery(event.ToolUse.Input)
-				if err != nil {
-					return Result{}, errors.New("worker requested invalid MCP tool input")
+				if parsed, err := decodeMCPQuery(event.ToolUse.Input); err == nil {
+					argsMap := parsed.Arguments
+					if argsMap == nil {
+						argsMap = map[string]any{}
+					}
+					pendingMCPValid = true
+					pendingMCPToolName = parsed.ToolName
+					pendingMCPArgs = map[string]any{
+						"serverId":  parsed.ServerID,
+						"toolName":  parsed.ToolName,
+						"arguments": argsMap,
+					}
 				}
-				argsMap := parsed.Arguments
-				if argsMap == nil {
-					argsMap = map[string]any{}
-				}
-				pendingMCPToolName = parsed.ToolName
-				pendingMCPArgs = map[string]any{
-					"serverId":  parsed.ServerID,
-					"toolName":  parsed.ToolName,
-					"arguments": argsMap,
-				}
-				appendTrace(&trace, TraceEvent{Kind: "mcp_tool_call", Tool: parsed.ToolName, Arguments: pendingMCPArgs})
 			case "delegate_sre_team":
 				if obsCount == 0 {
 					return Result{}, errors.New("worker delegated before the assigned observation")
 				}
-				hasDelegation = true
 			default:
 				return Result{}, errors.New("worker requested an unregistered tool")
 			}
@@ -219,12 +224,25 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 			if event.ToolResult == nil {
 				continue
 			}
+			finalText.Reset()
 			if pendingToolID == "" || event.ToolResult.ToolUseID != pendingToolID {
 				return Result{}, errors.New("worker tool result did not match its assigned call")
 			}
 			pendingToolID = ""
 			toolName := pendingToolName
 			pendingToolName = ""
+			obsKind := pendingObsKind
+			pendingObsKind = ""
+			mcpValid := pendingMCPValid
+			mcpToolName := pendingMCPToolName
+			mcpArgs := pendingMCPArgs
+			pendingMCPValid = false
+			pendingMCPToolName = ""
+			pendingMCPArgs = nil
+
+			if event.ToolResult.IsError {
+				continue
+			}
 			var toolText string
 			for _, block := range event.ToolResult.Content {
 				if block.Type == llm.BlockText {
@@ -237,7 +255,7 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 				if err := json.Unmarshal([]byte(toolText), &observation); err != nil {
 					return Result{}, errors.New("worker observation result was invalid")
 				}
-				seenObs[pendingObsKind] = true
+				seenObs[obsKind] = true
 				obsCount++
 				for _, ref := range observation.ResourceRef {
 					if !seenRefs[ref] {
@@ -250,19 +268,21 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 				}
 				refs := make([]string, len(observation.ResourceRef))
 				copy(refs, observation.ResourceRef)
-				appendTrace(&trace, TraceEvent{Kind: "observation", Tool: "observe_demo_app",
-					Output: observation.Output, ResourceRefs: &refs})
-			} else if toolName == "query_mcp_tool" && hasMCPTools && mcpCount < 2 {
+				trace = append(trace,
+					TraceEvent{Kind: "tool_call", Tool: "observe_demo_app", Arguments: map[string]any{"observation": string(obsKind)}},
+					TraceEvent{Kind: "observation", Tool: "observe_demo_app", Output: observation.Output, ResourceRefs: &refs},
+				)
+			} else if toolName == "query_mcp_tool" && hasMCPTools && mcpValid && mcpCount < 2 {
 				var mcpOut map[string]any
 				if err := json.Unmarshal([]byte(toolText), &mcpOut); err != nil {
 					return Result{}, errors.New("worker MCP observation result was invalid")
 				}
 				mcpCount++
-				_ = pendingMCPArgs
-				appendTrace(&trace, TraceEvent{Kind: "mcp_tool_observation", Tool: pendingMCPToolName, Output: mcpOut})
-				pendingMCPToolName = ""
-				pendingMCPArgs = nil
-			} else if toolName == "delegate_sre_team" && hasDelegation && obsCount > 0 {
+				trace = append(trace,
+					TraceEvent{Kind: "mcp_tool_call", Tool: mcpToolName, Arguments: mcpArgs},
+					TraceEvent{Kind: "mcp_tool_observation", Tool: mcpToolName, Output: mcpOut},
+				)
+			} else if toolName == "delegate_sre_team" && !hasDelegation && obsCount > 0 {
 				var response delegationResult
 				if err := json.Unmarshal([]byte(toolText), &response); err != nil ||
 					len(response.Delegations) != 2 {
@@ -286,6 +306,7 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 					delegatedReports[RecoveryReviewer].Role == "" {
 					return Result{}, errors.New("worker omitted an assigned delegated role")
 				}
+				hasDelegation = true
 			} else {
 				return Result{}, errors.New("worker returned a tool result outside its authorized sequence")
 			}
@@ -303,7 +324,11 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 			if event.Terminal.Err != nil {
 				return Result{}, event.Terminal.Err
 			}
-			result.Summary = strings.TrimSpace(event.Terminal.Text)
+			if assembled := strings.TrimSpace(finalText.String()); assembled != "" {
+				result.Summary = assembled
+			} else {
+				result.Summary = strings.TrimSpace(event.Terminal.Text)
+			}
 			if result.Usage == (Usage{}) {
 				result.Usage = Usage{
 					InputTokens:  event.Terminal.Usage.InputTokens,
@@ -318,7 +343,7 @@ func (runner *Runner) Run(ctx context.Context, task Task) (Result, error) {
 				}
 			}
 		}
-		if len(trace) > 64 {
+		if len(trace) > maxTraceEvents-1 {
 			return Result{}, errors.New("worker trace exceeded its event limit")
 		}
 	}
@@ -405,17 +430,4 @@ func (suggestion Suggestion) allowedFor(target string) bool {
 	default:
 		return false
 	}
-}
-
-func appendTrace(trace *[]TraceEvent, event TraceEvent) {
-	*trace = append(*trace, event)
-}
-
-func jsonUnmarshalFirstText(blocks []llm.ContentBlock, output any) error {
-	for _, block := range blocks {
-		if block.Type == llm.BlockText {
-			return json.Unmarshal([]byte(block.Text), output)
-		}
-	}
-	return errors.New("tool result has no observation payload")
 }

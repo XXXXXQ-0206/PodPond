@@ -23,16 +23,20 @@ const decisionsLabel: Record<string, string> = {
   observed: '已观测', approved: '已批准', rejected: '已驳回', completed: '已验证',
   pending: '待审批', RBAC_DENIED: '权限拒绝', unavailable: '未取得数据',
   HITL: '需人工审批', ALLOWED: '已放行', AUTO: '已自动执行',
+  cancelled: '已取消',
+  INTERCEPTED_HITL: '需人工审批', AUTO_ALLOWED: '已自动放行', HUMAN_APPROVED: '人工已批准',
+  REJECTED_STEERED: '已驳回并重规划', DISPATCHED: '已派发', COMPLETED: '已完成', CANCELLED: '已取消',
   locked_manual: '锁定人工审核', fallback_manual: '安全降级人工', auto_rejected_fallback: '模型拒绝降级',
   manual: '手动审批', timeout_auto: '超时自动策略', full_auto: '全自动策略', expired: '提案已过期',
 };
 const watchdogLabels: Record<string, string> = {
-  IDLE: '待命', RUNNING: '执行中', HEALTHY: '正常', STALE: '心跳超时', CIRCUIT_BROKEN: '已熔断',
-  LOOP_DETECTED: '检测到循环', SUSPENDED_HITL: '等待审批', RECOVERED: '已恢复',
+  IDLE: '待命', RUNNING: '执行中', HEALTHY: '正常', STALE: '心跳超时', OFFLINE: '已离线',
+  CIRCUIT_BROKEN: '已熔断', LOOP_DETECTED: '检测到循环', SUSPENDED_HITL: '等待审批',
+  RECOVERED: '已恢复', RESUMED: '已恢复',
 };
 
 function watchdogTone(status: string) {
-  if (status === 'CIRCUIT_BROKEN') return 'critical';
+  if (status === 'CIRCUIT_BROKEN' || status === 'OFFLINE') return 'critical';
   if (status === 'LOOP_DETECTED' || status === 'SUSPENDED_HITL' || status === 'STALE') return 'warning';
   return 'healthy';
 }
@@ -50,7 +54,7 @@ export function AuditWatchdogPage({ onOpenApproval }: { onOpenApproval: (id: str
   const decisions = routerTimeline?.filter(item => item.kind === 'approval') ?? [];
   const latest = watchdogLogs[0];
   const watchdogState = latest?.status === 'RUNNING' ? 'thinking'
-    : latest && ['STALE', 'LOOP_DETECTED', 'CIRCUIT_BROKEN'].includes(latest.status) ? 'alert' : 'idle';
+    : latest && ['STALE', 'OFFLINE', 'LOOP_DETECTED', 'CIRCUIT_BROKEN'].includes(latest.status) ? 'alert' : 'idle';
 
   async function runDrill() {
     setRunning(true);
@@ -100,7 +104,7 @@ export function AuditWatchdogPage({ onOpenApproval }: { onOpenApproval: (id: str
           <tbody>{decisions.slice().reverse().map(item => item.kind === 'approval' && <tr key={item.id}>
             <td>{byId.get(item.threadId) ?? '历史事务'}</td><td>{userFacingText(item.proposal.title, '工作负载变更')}</td>
             <td><StatusBadge tone={item.status === 'pending' ? 'warning' : item.status === 'approved' ? 'healthy' : 'info'}>
-              {{ pending: '待审批', approved: '已批准', rejected: '已驳回' }[item.status]}</StatusBadge></td>
+              {{ pending: '待审批', approved: '已批准', rejected: '已驳回' }[item.status] ?? '已记录'}</StatusBadge></td>
             <td>{item.instruction ? userFacingText(item.instruction) : '—'}</td><td><Button onClick={() => onOpenApproval(item.threadId, item.proposal.id)}>查看提案</Button></td>
           </tr>)}</tbody>
         </table></div>
@@ -112,7 +116,7 @@ export function AuditWatchdogPage({ onOpenApproval }: { onOpenApproval: (id: str
           <tbody>{auditLogs.map(log => <tr key={log.id}>
             <td className="mono muted">{displayTimestamp(log.time)}</td><td>{userFacingText(actorName(log.actor))} {log.thread && <span className="muted">{byId.get(log.thread) ?? '历史事务'}</span>}</td>
             <td>{toolDisplayName(log.tool) ?? '集群操作'}</td><td className="mono">{userFacingText(log.target)}</td>
-            <td><StatusBadge tone={log.decision === 'RBAC_DENIED' || log.decision === 'expired' ? 'critical' : /HITL|STEER|REJECT|FALLBACK|LOCKED/i.test(log.decision) ? 'warning' : 'healthy'}>{decisionsLabel[log.decision] ?? '已记录'}</StatusBadge></td>
+            <td><StatusBadge tone={log.decision === 'RBAC_DENIED' || log.decision === 'expired' ? 'critical' : /HITL|STEER|REJECT|FALLBACK|LOCKED|CANCEL/i.test(log.decision) ? 'warning' : 'healthy'}>{decisionsLabel[log.decision] ?? '已记录'}</StatusBadge></td>
             <td className="audit-detail">{userFacingText(log.detail, '已记录操作结果。')}</td>
           </tr>)}</tbody>
         </table></div>

@@ -455,7 +455,7 @@
     refreshLightboxTriggers();
   }
 
-  function renderPage(pageId, anchorId, updateHash) {
+  function renderPage(pageId, anchorId, historyMode) {
     const idx = PAGES.findIndex(p => p.id === pageId);
     const page = idx >= 0 ? PAGES[idx] : PAGES[0];
     if (!page) return;
@@ -532,10 +532,15 @@
     renderRightToc(headings);
     mountPageWidgets(page.id, anchorId);
 
-    if (updateHash) {
+    const resolvedMode = historyMode === true ? 'push' : historyMode || 'none';
+    if (resolvedMode !== 'none') {
       const targetHash = `#${page.id}`;
       if (window.location.hash !== targetHash) {
-        history.replaceState(null, '', targetHash);
+        if (resolvedMode === 'push') {
+          history.pushState({ pageId: page.id }, '', targetHash);
+        } else {
+          history.replaceState({ pageId: page.id }, '', targetHash);
+        }
       }
     }
 
@@ -630,11 +635,21 @@
     approval: { label: '人工审批', cls: 'badge-red' },
   };
 
+  function syncToolsRiskChips() {
+    const filterGroup = document.getElementById('toolsRiskFilter');
+    if (!filterGroup) return;
+    filterGroup.querySelectorAll('.chip-btn').forEach(chip => {
+      chip.classList.toggle('is-active', chip.dataset.risk === activeToolsRisk);
+    });
+  }
+
   function renderToolsMatrix() {
     const tbody = document.getElementById('toolsMatrixBody');
     const countBadge = document.getElementById('toolsCountBadge');
     const searchInput = document.getElementById('toolsSearchInput');
     if (!tbody) return;
+
+    syncToolsRiskChips();
 
     const term = (searchInput ? searchInput.value : '').trim().toLowerCase();
     const filtered = TOOLS_24.filter(tool => {
@@ -737,9 +752,20 @@
     });
   }
 
+  function syncQaCategoryChips() {
+    const catGroup = document.getElementById('qaCategoryFilter');
+    if (!catGroup) return;
+    catGroup.querySelectorAll('.chip-btn').forEach(chip => {
+      chip.classList.toggle('is-active', chip.dataset.category === activeQaCategory);
+    });
+  }
+
+  const QA_INDEX_MAP = new Map(REVIEW_QA.map((item, idx) => [item.id, String(idx + 1).padStart(2, '0')]));
+
   function renderReviewQA(highlightId) {
     const list = document.getElementById('qaList');
     if (!list) return;
+    syncQaCategoryChips();
     const items = getFilteredQAs();
     if (items.length === 0) {
       list.innerHTML = '<div class="callout is-warn">未命中符合条件的问答条目，请调整检索词。</div>';
@@ -747,7 +773,7 @@
     }
     list.innerHTML = items.map(item => {
       const isOpen = openQaIds.has(item.id);
-      const num = String(REVIEW_QA.indexOf(item) + 1).padStart(2, '0');
+      const num = QA_INDEX_MAP.get(item.id) || '00';
       const catCls = { '架构设计': 'badge-blue', '安全可控': 'badge-amber', '模型与算法': 'badge-green', '工程质量': '' }[item.category] || '';
       return `
         <article class="qa-card ${isOpen ? 'is-open' : ''} ${highlightId === item.id ? 'is-highlighted' : ''}" id="${item.id}" data-qa-id="${item.id}">
@@ -820,37 +846,75 @@
    * ====================================================================== */
 
   function stripHtml(html) {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html;
-    return (tmp.textContent || '').replace(/\s+/g, ' ').trim();
+    const raw = String(html || '');
+    if (typeof DOMParser === 'function') {
+      const parsed = new DOMParser().parseFromString(raw, 'text/html');
+      return ((parsed.body && parsed.body.textContent) || '').replace(/\s+/g, ' ').trim();
+    }
+    return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function extractMatchSnippet(text, query, maxLen = 220) {
+    if (!text) return '';
+    if (text.length <= maxLen) return text;
+    if (!query) return `${text.slice(0, maxLen)}…`;
+    const idx = text.toLowerCase().indexOf(query);
+    if (idx < 0 || idx < maxLen - 60) {
+      return `${text.slice(0, maxLen)}…`;
+    }
+    const lead = 64;
+    const start = Math.max(0, idx - lead);
+    const end = Math.min(text.length, start + maxLen);
+    return `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
   }
 
   function buildSearchIndex() {
     const entries = [];
     for (const page of PAGES) {
+      const fullText = stripHtml(page.bodyHtml);
       entries.push({
         title: page.title,
         badge: page.section,
-        snippet: stripHtml(page.bodyHtml).slice(0, 220),
+        text: fullText,
+        textLower: fullText.toLowerCase(),
+        titleLower: page.title.toLowerCase(),
+        badgeLower: page.section.toLowerCase(),
+        snippet: extractMatchSnippet(fullText, ''),
         pageId: page.id,
         type: 'page',
       });
     }
     for (const tool of TOOLS_24) {
+      const fullText = `${tool.source} · ${tool.desc} ${tool.schema} ${tool.actors} ${tool.modelBoundary}`;
+      const title = `${tool.id}（${tool.label}）`;
+      const badge = `工具 · ${RISK_META[tool.risk].label}`;
+      const snippet = `${tool.source} · ${tool.desc}`;
       entries.push({
-        title: `${tool.id}（${tool.label}）`,
-        badge: `工具 · ${RISK_META[tool.risk].label}`,
-        snippet: `${tool.source} · ${tool.desc}`,
+        title,
+        badge,
+        text: fullText,
+        textLower: fullText.toLowerCase(),
+        titleLower: title.toLowerCase(),
+        badgeLower: badge.toLowerCase(),
+        snippet,
+        snippetLower: snippet.toLowerCase(),
         pageId: '2.4-observations-tools-and-spill-logs',
         toolQuery: tool.id,
         type: 'tool',
       });
     }
     for (const qa of REVIEW_QA) {
+      const fullText = `${qa.thesis} ${qa.mechanism} ${qa.tradeoff} ${qa.refs.join(' ')}`;
+      const badge = `评审 Q&A · ${qa.category}`;
       entries.push({
         title: qa.question,
-        badge: `评审 Q&A · ${qa.category}`,
+        badge,
+        text: fullText,
+        textLower: fullText.toLowerCase(),
+        titleLower: qa.question.toLowerCase(),
+        badgeLower: badge.toLowerCase(),
         snippet: qa.thesis,
+        snippetLower: qa.thesis.toLowerCase(),
         pageId: '8-review-qa',
         qaId: qa.id,
         type: 'qa',
@@ -905,22 +969,29 @@
         return;
       }
       matches = index.filter(
-        e => e.title.toLowerCase().includes(q) || e.snippet.toLowerCase().includes(q) || e.badge.toLowerCase().includes(q)
+        e => e.titleLower.includes(q) || e.textLower.includes(q) || e.badgeLower.includes(q)
       ).slice(0, 12);
       selectedIndex = matches.length > 0 ? 0 : -1;
 
       if (matches.length === 0) {
         dropdown.innerHTML = '<div class="search-empty">未命中匹配的维基章节、工具或问答</div>';
       } else {
-        dropdown.innerHTML = matches.map((item, i) => `
+        dropdown.innerHTML = matches.map((item, i) => {
+          const preview = item.type === 'page'
+            ? extractMatchSnippet(item.text, q)
+            : (item.textLower.includes(q) && !(item.snippetLower && item.snippetLower.includes(q))
+              ? extractMatchSnippet(item.text, q)
+              : item.snippet);
+          return `
           <button type="button" class="search-result-item ${i === selectedIndex ? 'is-active' : ''}" data-search-idx="${i}" role="option" aria-selected="${i === selectedIndex}">
             <div class="search-result-top">
               <span class="search-result-title">${escapeHtml(item.title)}</span>
               <span class="search-result-badge">${escapeHtml(item.badge)}</span>
             </div>
-            <span class="search-result-snippet">${escapeHtml(item.snippet)}</span>
+            <span class="search-result-snippet">${escapeHtml(preview)}</span>
           </button>
-        `).join('');
+        `;
+        }).join('');
       }
       dropdown.hidden = false;
     }
@@ -1072,10 +1143,12 @@
       }
     });
 
-    window.addEventListener('hashchange', () => {
+    const handleRouteSync = () => {
       const parsed = resolvePageIdFromHash();
-      renderPage(parsed.pageId, parsed.anchorId, false);
-    });
+      renderPage(parsed.pageId, parsed.anchorId, 'none');
+    };
+    window.addEventListener('hashchange', handleRouteSync);
+    window.addEventListener('popstate', handleRouteSync);
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -1088,6 +1161,8 @@
     initLightboxControls();
 
     const initial = resolvePageIdFromHash();
-    renderPage(initial.pageId, initial.anchorId, false);
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    const needsCanonicalReplace = Boolean(rawHash && LEGACY_HASH_MAP[rawHash]);
+    renderPage(initial.pageId, initial.anchorId, needsCanonicalReplace ? 'replace' : 'none');
   });
 })();

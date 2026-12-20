@@ -7,11 +7,34 @@ import { useConsole } from '../../state/ConsoleContext';
 import { MarkdownContent } from '../shared/MarkdownContent';
 
 type Run = { pending: boolean; result?: ModelAnalysis; attachment?: string; error?: string };
+const MAX_DIAGNOSIS_RUNS = 50;
 const runs = new Map<string, Run>();
+const apiScopeIds = new WeakMap<object, number>();
+let nextApiScopeId = 1;
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-function update(id: string, run: Run) {
-  runs.set(id, run);
+function getApiScopeId(api: object): number {
+  let id = apiScopeIds.get(api);
+  if (id === undefined) {
+    id = nextApiScopeId++;
+    apiScopeIds.set(api, id);
+  }
+  return id;
+}
+function update(key: string, run: Run) {
+  runs.delete(key);
+  runs.set(key, run);
+  if (runs.size > MAX_DIAGNOSIS_RUNS) {
+    let evictKey: string | undefined;
+    for (const [candidateKey, entry] of runs) {
+      if (!entry.pending) {
+        evictKey = candidateKey;
+        break;
+      }
+    }
+    evictKey ??= runs.keys().next().value;
+    if (evictKey !== undefined) runs.delete(evictKey);
+  }
   listeners.forEach(fn => fn());
 }
 function readImage(file: File): Promise<string> {
@@ -24,17 +47,19 @@ function readImage(file: File): Promise<string> {
 }
 
 export function ModelDiagnosis({ thread }: { thread: Thread }) {
-  const { setPage, isMock } = useConsole();
+  const { api, setPage, isMock, controlPlane } = useConsole();
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const sectionId = useId();
-  const run = useSyncExternalStore(subscribe, () => runs.get(thread.id));
+  const scopeKey = `${getApiScopeId(api)}::${isMock ? 'mock' : (controlPlane?.config?.apiUrl ?? 'rest')}::${controlPlane?.session?.subject ?? ''}::${thread.namespace}::${thread.id}`;
+  const run = useSyncExternalStore(subscribe, () => runs.get(scopeKey));
   async function analyze() {
     const bridge = window.modelApi;
-    if (!bridge || runs.get(thread.id)?.pending) return;
-    update(thread.id, { pending: true, attachment: file?.name });
+    if (!bridge || runs.get(scopeKey)?.pending) return;
+    const targetKey = scopeKey;
+    update(targetKey, { pending: true, attachment: file?.name });
     try {
       const context = hideSessionIds(JSON.stringify({
         source: isMock ? '本地模拟集群' : '集群事件流', alert: thread.alertName,
@@ -44,10 +69,10 @@ export function ModelDiagnosis({ thread }: { thread: Thread }) {
         })), proposedChange: thread.pendingApproval?.yamlDiff,
       })).slice(0, 24000);
       const result = await bridge.analyze({ context, image: file && await readImage(file) });
-      update(thread.id, { pending: false, result, attachment: file?.name });
+      update(targetKey, { pending: false, result, attachment: file?.name });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '分析失败。';
-      update(thread.id, { pending: false, error: userFacingText(message, '分析未完成，请重试。') });
+      update(targetKey, { pending: false, error: userFacingText(message, '分析未完成，请重试。') });
     }
   }
   return <section className="model-diagnosis">

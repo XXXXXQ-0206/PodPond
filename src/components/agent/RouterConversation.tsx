@@ -18,8 +18,8 @@ import {
 import { useConsole } from '../../state/ConsoleContext';
 import type { AuthorizationMode, RelayModelOption, RemediationRequest, RouterTimelineItem, SessionHistory, ThinkingLevel, Thread } from '../../types/domain';
 import {
-  assignedWorkerName, displayTimestamp, incidentOption, incidentTitle, observationLabels, sessionLookupIntent,
-  threadDisplayStatus, threadStatusPresentation, userFacingText, workerName,
+  assignedWorkerName, displayTimestamp, getThreadStatusPresentation, incidentOption, incidentTitle, observationLabels, sessionLookupIntent,
+  threadDisplayStatus, userFacingText, workerName,
 } from '../../types/presentation';
 import { ROUTER_MESSAGE_LIMIT, routerClarifications } from '../../types/routerMessage';
 import { RoleAvatar } from '../brand/RoleAvatar';
@@ -162,6 +162,7 @@ function ProposalForm({ orderApi, scale, remediation, disabled, onPreview }: {
   onPreview: (action: ProposalInput) => void;
 }) {
   const [kind, setKind] = useState<ProposalInput['kind']>(scale ? 'scale' : orderApi ? 'increase_memory_limit' : 'recover_redis');
+  if (!scale && !remediation) return null;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -251,7 +252,7 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
   const attachmentUrls = useRef<Set<string>>(new Set());
   const optimizeAbortRef = useRef<AbortController | null>(null);
   const optimizeOriginalDraftRef = useRef<string>('');
-  const draftHistoryRef = useRef<{ stack: string[]; index: number }>({ stack: [''], index: 0 });
+  const draftHistoryRef = useRef<{ stack: string[]; index: number; active: boolean }>({ stack: [], index: -1, active: false });
   const follow = useRef(true);
   const focused = useRef<RouterLocation | null>(null);
 
@@ -316,14 +317,24 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
     return () => window.removeEventListener('pointerdown', onPointerDown, true);
   }, [slashMenuOpen, draft]);
 
-  function pushDraftHistory(value: string) {
+  function resetDraftHistory() {
+    draftHistoryRef.current = { stack: [], index: -1, active: false };
+  }
+
+  function recordProgrammaticDraftTransition(before: string, after: string) {
+    if (before === after) return;
     const hist = draftHistoryRef.current;
-    if (hist.stack[hist.index] === value) return;
-    hist.stack = [...hist.stack.slice(0, hist.index + 1), value].slice(-16);
+    if (hist.active && hist.index >= 0 && hist.stack[hist.index] === before) {
+      hist.stack = [...hist.stack.slice(0, hist.index + 1), after].slice(-16);
+    } else {
+      hist.stack = [before, after];
+    }
     hist.index = hist.stack.length - 1;
+    hist.active = true;
   }
 
   function updateDraftValue(next: string) {
+    resetDraftHistory();
     setDraft(next);
     if (slashDismissedFor && next !== slashDismissedFor) setSlashDismissedFor(null);
     if (optimizeError) setOptimizeError('');
@@ -341,7 +352,6 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
     }
     const sourceDraft = draft;
     if (!sourceDraft.trim() || busy) return;
-    pushDraftHistory(sourceDraft);
     optimizeOriginalDraftRef.current = sourceDraft;
     const controller = new AbortController();
     optimizeAbortRef.current = controller;
@@ -400,7 +410,7 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
       }
       const improved = cleanOptimizedPromptOutput(optimizedRaw);
       if (!improved) throw new Error('模型未返回有效的优化结果。');
-      pushDraftHistory(improved);
+      recordProgrammaticDraftTransition(sourceDraft, improved);
       setDraft(improved);
       draftInput.current?.focus();
     } catch (cause) {
@@ -422,7 +432,7 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
   }
 
   function applyPrompt(prompt: string) {
-    pushDraftHistory(prompt);
+    recordProgrammaticDraftTransition(draft, prompt);
     setDraft(prompt);
     setSlashDismissedFor(null);
     setError('');
@@ -551,6 +561,7 @@ export function RouterConversation({ location, scope, onScope, onOpenWorker, onO
         });
       }
       setDraft('');
+      resetDraftHistory();
       clearDraftAttachments();
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : '';
@@ -628,15 +639,20 @@ function buildTaskPreview(task: Thread): {
   return { latestThought, activities };
 }
 
+  const threadsById = useMemo(
+    () => new Map(state.snapshot.threads.map(candidate => [candidate.id, candidate])),
+    [state.snapshot.threads],
+  );
+
   function renderItem(item: RouterTimelineItem) {
-    const thread = state.snapshot.threads.find(candidate => candidate.id === item.threadId);
+    const thread = item.threadId ? threadsById.get(item.threadId) : undefined;
     const isUser = item.kind === 'message' && item.role === 'user';
     const isApproval = item.kind === 'approval';
     const itemThinking = isUser ? item.thinkingLevel : undefined;
     const itemModel = isUser ? item.model : undefined;
     const itemAttachments = isUser ? (item.attachments ?? []) : [];
     const taskGroup = isUser && item.threadIds ? item.threadIds.flatMap(id => {
-      const task = state.snapshot.threads.find(candidate => candidate.id === id);
+      const task = threadsById.get(id);
       return task ? [task] : [];
     }) : [];
     const worker = 'workerId' in item ? item.workerId : undefined;
@@ -701,8 +717,8 @@ function buildTaskPreview(task: Thread): {
               </span>
             </header>
             <ul>{taskGroup.map(task => {
-              const status = threadStatusPresentation[threadDisplayStatus(task, availability)];
-              const check = task.diagnostic ? observationLabels[task.diagnostic.observation] : '只读检查';
+              const status = getThreadStatusPresentation(threadDisplayStatus(task, availability));
+              const check = task.diagnostic ? (observationLabels[task.diagnostic.observation] ?? '只读检查') : '只读检查';
               const diagnosis = task.routerResult && userFacingText(task.routerResult);
               const { latestThought, activities } = buildTaskPreview(task);
               const taskLatency = formatLatencySeconds(task.durationMs);
@@ -745,11 +761,14 @@ function buildTaskPreview(task: Thread): {
                 <div className="router-task-actions">
                   <button type="button" className="router-thread-link" onClick={() => onOpenWorker(task.id)}>查看完整轨迹</button>
                   {task.pendingApproval && <span className="muted">待审批提案已在对话中生成</span>}
-                  {task.status === 'resolved' && task.target === 'order-api' && !task.outcome && !task.pendingApproval &&
-                    (state.snapshot.capabilities?.scaleApproval || state.snapshot.capabilities?.remediationApproval) &&
-                    <ProposalForm orderApi scale={Boolean(state.snapshot.capabilities.scaleApproval && api.proposeScale)}
-                      remediation={Boolean(state.snapshot.capabilities.remediationApproval && api.proposeRemediation)}
-                      disabled={proposing || connection !== 'connected'} onPreview={action => void previewProposal(task.id, action)} />}
+                  {(() => {
+                    const canTaskScale = Boolean(state.snapshot.capabilities?.scaleApproval && api.proposeScale);
+                    const canTaskRemediation = Boolean(state.snapshot.capabilities?.remediationApproval && api.proposeRemediation);
+                    return task.status === 'resolved' && task.target === 'order-api' && !task.outcome && !task.pendingApproval &&
+                      (canTaskScale || canTaskRemediation) &&
+                      <ProposalForm orderApi scale={canTaskScale} remediation={canTaskRemediation}
+                        disabled={proposing || connection !== 'connected'} onPreview={action => void previewProposal(task.id, action)} />;
+                  })()}
                   {task.status === 'resolved' && task.target === 'redis-store' && !task.outcome && !task.pendingApproval &&
                     state.snapshot.capabilities?.remediationApproval && api.proposeRemediation &&
                     <ProposalForm orderApi={false} scale={false} remediation disabled={proposing || connection !== 'connected'}
@@ -980,18 +999,20 @@ function buildTaskPreview(task: Thread): {
             }
             if ((event.ctrlKey || event.metaKey) && !event.altKey) {
               const hist = draftHistoryRef.current;
-              const lowerKey = event.key.toLowerCase();
-              if (lowerKey === 'z' && !event.shiftKey && hist.index > 0) {
-                event.preventDefault();
-                hist.index -= 1;
-                setDraft(hist.stack[hist.index]);
-                return;
-              }
-              if ((lowerKey === 'y' || (lowerKey === 'z' && event.shiftKey)) && hist.index < hist.stack.length - 1) {
-                event.preventDefault();
-                hist.index += 1;
-                setDraft(hist.stack[hist.index]);
-                return;
+              if (hist.active && hist.index >= 0 && hist.stack[hist.index] === draft) {
+                const lowerKey = event.key.toLowerCase();
+                if (lowerKey === 'z' && !event.shiftKey && hist.index > 0) {
+                  event.preventDefault();
+                  hist.index -= 1;
+                  setDraft(hist.stack[hist.index]);
+                  return;
+                }
+                if ((lowerKey === 'y' || (lowerKey === 'z' && event.shiftKey)) && hist.index < hist.stack.length - 1) {
+                  event.preventDefault();
+                  hist.index += 1;
+                  setDraft(hist.stack[hist.index]);
+                  return;
+                }
               }
             }
             if (event.key === 'Enter' && !shiftOrAltOrIme(event)) {

@@ -14,9 +14,9 @@ export function isLoopback(address: string) {
   return loopbackHosts.has(new URL(address).hostname);
 }
 
-export function endpoint(value: string, allowLoopback = false): URL {
+export function endpoint(value: string, allowLoopback = false, allowSearch = false): URL {
   const url = new URL(value);
-  if (url.username || url.password || url.search || url.hash ||
+  if (url.username || url.password || (!allowSearch && url.search) || url.hash ||
       (url.protocol !== 'https:' && !(allowLoopback && url.protocol === 'http:' && isLoopback(value)))) {
     throw new Error('控制面和身份服务需要 HTTPS。本机开发可使用回环 HTTP。');
   }
@@ -118,7 +118,7 @@ export function requestSpec(operation: unknown, input: unknown): { path: string;
     const enabled = value.enabled !== false;
     const clearUrl = value.clearUrl === true;
     const rawUrl = typeof value.url === 'string' ? value.url.trim() : undefined;
-    if (rawUrl) endpoint(rawUrl, true);
+    if (rawUrl) endpoint(rawUrl, true, true);
     const validEvents = new Set(['pending_proposal', 'auto_approved', 'auto_rejected_fallback', 'execution_completed']);
     const events = Array.isArray(value.events)
       ? value.events.filter((item): item is string => typeof item === 'string' && validEvents.has(item))
